@@ -21,7 +21,9 @@ struct PageReview {
                     }
                 }
             }
-            var held = ambiguous
+            let candidatesForAutomaticReview = Set(result.runningHeaders + [result.pageNumber].compactMap { $0 })
+            var held = pages[index].heldTexts.filter { !candidatesForAutomaticReview.contains($0) }
+            held.append(contentsOf: ambiguous.filter { !held.contains($0) })
             if let number = result.pageNumber, let value = Int(number) {
                 let previous = index > 0 ? pages[index - 1].result?.pageNumber.flatMap(Int.init) : nil
                 let next = index + 1 < pages.count ? pages[index + 1].result?.pageNumber.flatMap(Int.init) : nil
