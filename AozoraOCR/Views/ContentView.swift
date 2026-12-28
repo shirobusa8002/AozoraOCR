@@ -155,21 +155,26 @@ struct ContentView: View {
                                 }
                             }
                         }.disabled(model.isRunning)
-                    } else if let raw = model.project.pages[index].rawResponse { ScrollView { Text(raw).textSelection(.enabled) } }
-                    else { Text("OCR結果はまだありません。") }
+                    } else {
+                        Text("構造化された本文はありません。")
+                        Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true }
+                    }
+                    if let raw = model.project.pages[index].rawResponse { DisclosureGroup("OCRの生応答") { ScrollView { Text(raw).textSelection(.enabled) }.frame(maxHeight: 160) } }
                 } else {
                     let pageProject = BookProject(title: "", author: "", pages: [model.project.pages[index]], settings: model.project.settings)
                     ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
                 }
                 if let result = model.project.pages[index].result {
                     if !result.uncertainTexts.isEmpty { Text("判読要確認: " + result.uncertainTexts.joined(separator: "、")).foregroundStyle(.orange) }
-                    if result.pageNumber != nil || !result.runningHeaders.isEmpty {
-                        Text("除外候補: " + ([result.pageNumber].compactMap { $0 } + result.runningHeaders).joined(separator: " / ")).font(.caption)
-                        Button("除外候補を本文に復元") {
-                            let text = ([result.pageNumber].compactMap { $0 } + result.runningHeaders).joined(separator: "\n")
-                            model.project.pages[index].restoredTexts.append(text)
-                            model.project.pages[index].heldTexts = []
-                            model.project.pages[index].result?.pageNumber = nil; model.project.pages[index].result?.runningHeaders = []
+                    let candidates = Array(Set([result.pageNumber].compactMap { $0 } + result.runningHeaders + model.project.pages[index].heldTexts + model.project.pages[index].restoredTexts + model.project.pages[index].excludedTexts)).sorted()
+                    ForEach(candidates, id: \.self) { candidate in
+                        HStack {
+                            Text(candidate).lineLimit(1)
+                            Spacer()
+                            Text(model.project.pages[index].restoredTexts.contains(candidate) ? "復元" : model.project.pages[index].excludedTexts.contains(candidate) ? "除外" : "保留").font(.caption)
+                            Menu("変更") {
+                                ForEach(["保留", "除外", "復元"], id: \.self) { choice in Button(choice) { model.classifyCandidate(candidate, as: choice) } }
+                            }
                         }.disabled(model.isRunning)
                     }
                 }

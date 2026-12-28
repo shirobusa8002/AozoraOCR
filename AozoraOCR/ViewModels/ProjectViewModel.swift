@@ -151,6 +151,21 @@ final class ProjectViewModel: ObservableObject {
         project.pages.swapAt(i, destination)
         for n in project.pages.indices { project.pages[n].order = n }; scheduleSave()
     }
+    func classifyCandidate(_ text: String, as disposition: String) {
+        guard let i = selectedIndex else { return }
+        project.pages[i].result?.runningHeaders.removeAll { $0 == text }
+        if project.pages[i].result?.pageNumber == text { project.pages[i].result?.pageNumber = nil }
+        project.pages[i].heldTexts.removeAll { $0 == text }
+        project.pages[i].restoredTexts.removeAll { $0 == text }
+        project.pages[i].excludedTexts.removeAll { $0 == text }
+        switch disposition {
+        case "保留": project.pages[i].heldTexts.append(text)
+        case "復元": project.pages[i].restoredTexts.append(text)
+        default: project.pages[i].excludedTexts.append(text)
+        }
+        project.pages[i].needsReview = disposition == "保留"
+        scheduleSave()
+    }
     func splitSelected() {
         guard let i = selectedIndex, project.pages[i].side == .single else { return }
         var right = project.pages[i]
