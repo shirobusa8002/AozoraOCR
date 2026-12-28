@@ -181,7 +181,7 @@ struct ContentView: View {
                 if let message = model.project.pages[index].errorMessage { Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                 HStack {
                     Button("再OCR") { model.retrySelected(); model.start(only: model.selectedID) }
-                    Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].isProofread = true }
+                    Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].reviewConfirmed = true }
                 }.disabled(model.isRunning)
             }.padding(8)
         } else { ContentUnavailableView("OCR結果", systemImage: "text.page") }

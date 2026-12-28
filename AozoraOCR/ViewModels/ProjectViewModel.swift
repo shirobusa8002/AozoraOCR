@@ -143,7 +143,7 @@ final class ProjectViewModel: ObservableObject {
             if !saveNow() { break }
         }
     }
-    func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].isProofread = false; scheduleSave() }
+    func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].isProofread = false; project.pages[i].reviewConfirmed = false; scheduleSave() }
     func retryErrors() { for i in project.pages.indices where project.pages[i].status == .failed { project.pages[i].status = .pending }; scheduleSave() }
     func moveSelected(_ delta: Int) {
         guard let i = selectedIndex else { return }; let destination = i + delta
@@ -163,7 +163,7 @@ final class ProjectViewModel: ObservableObject {
         case "復元": project.pages[i].restoredTexts.append(text)
         default: project.pages[i].excludedTexts.append(text)
         }
-        project.pages[i].needsReview = disposition == "保留"
+        project.pages[i].needsReview = disposition == "保留"; project.pages[i].reviewConfirmed = false
         scheduleSave()
     }
     func splitSelected() {
