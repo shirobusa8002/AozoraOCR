@@ -96,7 +96,7 @@ final class ProjectViewModel: ObservableObject {
     func flush() { saveTask?.cancel(); saveNow() }
     private func releaseAccess() { accessURLs.forEach { $0.stopAccessingSecurityScopedResource() }; accessURLs.removeAll() }
     func addImages() {
-        let panel = NSOpenPanel(); panel.allowsMultipleSelection = true; panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowedContentTypes = [.jpeg, .folder]
+        let panel = NSOpenPanel(); panel.allowsMultipleSelection = true; panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowedContentTypes = [.jpeg, .png, .folder]
         if panel.runModal() == .OK { importURLs(panel.urls) }
     }
     func importURLs(_ urls: [URL]) {

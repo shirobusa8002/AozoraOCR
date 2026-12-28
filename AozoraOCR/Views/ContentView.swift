@@ -28,7 +28,7 @@ struct ContentView: View {
         .frame(minWidth: 900, minHeight: 550)
         .toolbar {
             ToolbarItemGroup {
-                Button("画像を追加", systemImage: "plus") { model.addImages() }.help("JPEGまたはフォルダを追加")
+                Button("画像を追加", systemImage: "plus") { model.addImages() }.help("JPEG・PNGまたはフォルダを追加")
                 Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isRunning || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
                 Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning || model.pauseRequested).help("現在のページを終えて一時停止")
                 Button("キャンセル", systemImage: "stop.fill") { model.cancel() }.disabled(!model.isRunning).help("現在のページを中断し未処理に戻す")
@@ -143,7 +143,7 @@ struct ContentView: View {
             ContentUnavailableView {
                 Label("画像を追加して始める", systemImage: "photo.on.rectangle")
             } description: {
-                Text("JPEG画像やフォルダをここにドラッグ＆ドロップできます。")
+                Text("JPEG・PNG画像やフォルダをここにドラッグ＆ドロップできます。")
             } actions: {
                 Button("画像・フォルダを選択…") { model.addImages() }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
