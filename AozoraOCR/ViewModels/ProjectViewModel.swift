@@ -25,7 +25,7 @@ final class ProjectViewModel: ObservableObject {
     @Published private(set) var pauseRequested = false
     private let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
     private let reconstruct: @Sendable (OCRPage) throws -> ParagraphReconstruction
-    init(recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }, reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }) {
+    init(reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }, recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
         self.recognize = recognize
         self.reconstruct = reconstruct
     }
