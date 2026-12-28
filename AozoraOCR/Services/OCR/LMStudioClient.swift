@@ -22,7 +22,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
 }
 struct LMStudioClient: Sendable {
     private func endpoint(_ settings: OCRSettings, path: String) throws -> URL {
-        guard let components = URLComponents(string: settings.endpoint), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host), components.user == nil, components.password == nil, components.query == nil, components.fragment == nil, let base = components.url else { throw LMStudioError.invalidEndpoint }
+        guard var components = URLComponents(string: settings.endpoint), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host), components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else { throw LMStudioError.invalidEndpoint }
+        if host == "localhost" { components.host = "127.0.0.1" }
+        guard let base = components.url else { throw LMStudioError.invalidEndpoint }
         return base.appending(path: path)
     }
     private func request(_ request: URLRequest) async throws -> Data {
