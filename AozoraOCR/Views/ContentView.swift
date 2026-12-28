@@ -209,10 +209,23 @@ struct ContentView: View {
 
 private struct Thumbnail: View {
     let url: URL
+    @State private var thumbnail: NSImage?
     var body: some View {
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 80] as CFDictionary) {
-            Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 36, height: 50)
-        } else { Image(systemName: "photo").frame(width: 36, height: 50) }
+        Group {
+            if let thumbnail { Image(nsImage: thumbnail).resizable().scaledToFit() }
+            else { Image(systemName: "photo") }
+        }.frame(width: 36, height: 50)
+        .task(id: url) {
+            thumbnail = nil
+            let bytes: Data? = await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 80] as CFDictionary) else { return nil }
+                let data = NSMutableData()
+                guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+                CGImageDestinationAddImage(destination, image, nil)
+                return CGImageDestinationFinalize(destination) ? data as Data : nil
+            }.value
+            if !Task.isCancelled, let bytes { thumbnail = NSImage(data: bytes) }
+        }
     }
 }
 
