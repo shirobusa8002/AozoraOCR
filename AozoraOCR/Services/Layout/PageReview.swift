@@ -9,7 +9,18 @@ struct PageReview {
         }
         for index in pages.indices {
             guard let result = pages[index].result else { continue }
-            let ambiguous = result.runningHeaders.filter { counts[$0, default: 0] < 2 }
+            let candidates = pages[index].layoutRegions.filter { $0.kind == "topCandidate" }
+            let ambiguous = result.runningHeaders.filter { header in
+                guard counts[header, default: 0] >= 2, !candidates.isEmpty else { return true }
+                return !pages.indices.contains { other in
+                    guard other != index, pages[other].result?.runningHeaders.contains(header) == true else { return false }
+                    return candidates.contains { candidate in
+                        pages[other].layoutRegions.contains { region in
+                            region.kind == "topCandidate" && abs(region.rect.midX - candidate.rect.midX) < 0.12 && abs(region.rect.midY - candidate.rect.midY) < 0.05
+                        }
+                    }
+                }
+            }
             var held = ambiguous
             if let number = result.pageNumber, let value = Int(number) {
                 let previous = index > 0 ? pages[index - 1].result?.pageNumber.flatMap(Int.init) : nil

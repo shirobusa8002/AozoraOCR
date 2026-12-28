@@ -24,6 +24,7 @@ struct ServiceTests {
         var pages = (1...3).map { number in
             var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/\(number).jpg"), order: number)
             page.result = OCRResult(pageNumber: String(number), runningHeaders: ["書名"], blocks: [TextBlock(type: .paragraph, text: "本文")])
+            page.layoutRegions = [LayoutRegion(rect: CGRect(x: 0.1, y: 0.02, width: 0.2, height: 0.02), kind: "topCandidate")]
             return page
         }
         PageReview.assess(&pages)
@@ -33,6 +34,7 @@ struct ServiceTests {
     @Test func repeatedEvaluationRemovesAutomaticHold() {
         var first = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/1.jpg"), order: 0)
         first.result = OCRResult(runningHeaders: ["書名"])
+        first.layoutRegions = [LayoutRegion(rect: CGRect(x: 0.1, y: 0.02, width: 0.2, height: 0.02), kind: "topCandidate")]
         var pages = [first]
         PageReview.assess(&pages)
         pages.append(first)
