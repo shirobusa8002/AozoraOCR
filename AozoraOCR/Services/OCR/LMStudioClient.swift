@@ -21,6 +21,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
 struct LMStudioClient: Sendable {
+    /// An injected transport enables deterministic local tests without changing endpoint validation.
+    var transport: (@Sendable (URLRequest) async throws -> Data)? = nil
     private func endpoint(_ settings: OCRSettings, path: String) throws -> URL {
         guard var components = URLComponents(string: settings.endpoint), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host), components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else { throw LMStudioError.invalidEndpoint }
         if host == "localhost" { components.host = "127.0.0.1" }
@@ -28,6 +30,7 @@ struct LMStudioClient: Sendable {
         return base.appending(path: path)
     }
     private func request(_ request: URLRequest) async throws -> Data {
+        if let transport { return try await transport(request) }
         let configuration = URLSessionConfiguration.ephemeral
         // Never send page images through a system-configured proxy.
         configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0]
