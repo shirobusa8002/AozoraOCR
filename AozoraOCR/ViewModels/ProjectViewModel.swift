@@ -45,7 +45,7 @@ final class ProjectViewModel: ObservableObject {
 
     func newProject() {
         guard !isRunning else { error = "処理を一時停止してから切り替えてください。"; return }
-        guard store == nil || saveNow() else { return }
+        guard prepareForSwitch() else { return }
         pause(); releaseAccess()
         project = BookProject(); selectedID = nil; store = nil; packageURL = nil
     }
@@ -58,7 +58,7 @@ final class ProjectViewModel: ObservableObject {
         do {
             let newStore = try ProjectStore(url: url)
             var loaded = try newStore.load(BookProject.self)
-            guard store == nil || saveNow() else { return }
+            guard prepareForSwitch() else { return }
             pause(); releaseAccess()
             for index in loaded.pages.indices {
                 if loaded.pages[index].status == .processing { loaded.pages[index].status = .pending }
@@ -71,6 +71,12 @@ final class ProjectViewModel: ObservableObject {
             store = newStore; packageURL = url; project = loaded; selectedID = loaded.pages.first?.id
             saveNow()
         } catch { self.error = error.localizedDescription }
+    }
+    private func prepareForSwitch() -> Bool {
+        if store != nil { return saveNow() }
+        guard !project.pages.isEmpty || !project.title.isEmpty || !project.author.isEmpty else { return true }
+        saveAs()
+        return store != nil
     }
     func saveAs() {
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "aozoraocr") ?? .package]; panel.nameFieldStringValue = (project.title.isEmpty ? "新規プロジェクト" : project.title) + ".aozoraocr"
@@ -97,7 +103,7 @@ final class ProjectViewModel: ObservableObject {
         Task {
             do {
                 var added = try await Task.detached { try ImageProcessor().importPages(urls: urls) }.value
-                for i in added.indices { added[i].order = project.pages.count + i }
+                for i in added.indices { added[i].order = project.pages.count + i; if added[i].needsReview && !added[i].reviewReasons.contains("image") { added[i].reviewReasons.append("image") } }
                 project.pages.append(contentsOf: added)
                 if selectedID == nil { selectedID = added.first?.id }
                 scheduleSave()
@@ -131,7 +137,7 @@ final class ProjectViewModel: ObservableObject {
                 let response = try await recognize(project.pages[index], project.settings)
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 project.pages[i].result = response.result; project.pages[i].rawResponse = response.rawResponse
-                project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
+                if response.needsReview { project.pages[i].reviewReasons.append(response.result == nil ? "response" : "model") }; project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
                 let duration = Date().timeIntervalSince(start); elapsedPerPage = elapsedPerPage.map { ($0 + duration) / 2 } ?? duration
             } catch {
                 guard let i = project.pages.firstIndex(where: { $0.id == id }) else { continue }
@@ -143,7 +149,7 @@ final class ProjectViewModel: ObservableObject {
             if !saveNow() { break }
         }
     }
-    func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].isProofread = false; project.pages[i].reviewConfirmed = false; scheduleSave() }
+    func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].isProofread = false; project.pages[i].reviewConfirmed = false; project.pages[i].reviewReasons.removeAll { $0 == "model" || $0 == "response" }; scheduleSave() }
     func retryErrors() { for i in project.pages.indices where project.pages[i].status == .failed { project.pages[i].status = .pending }; scheduleSave() }
     func moveSelected(_ delta: Int) {
         guard let i = selectedIndex else { return }; let destination = i + delta
