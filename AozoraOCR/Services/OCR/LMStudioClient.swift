@@ -1,0 +1,67 @@
+import Foundation
+
+struct OCRResponse: Sendable {
+    var result: OCRResult?
+    var rawResponse: String
+    var needsReview: Bool
+}
+enum LMStudioError: LocalizedError {
+    case invalidEndpoint, disconnected(String), server(String), modelMissing, invalidResponse
+    var errorDescription: String? {
+        switch self {
+        case .invalidEndpoint: "接続先には HTTP のローカルホストだけを指定してください。"
+        case .disconnected(let detail): "LM Studio に接続できません。サーバーを起動してください: \(detail)"
+        case .server(let detail): "LM Studio エラー: \(detail)"
+        case .modelMissing: "指定モデルが見つかりません。LM Studio でモデルをロードしてください。"
+        case .invalidResponse: "LM Studio の応答を解析できません。"
+        }
+    }
+}
+private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
+}
+struct LMStudioClient: Sendable {
+    private func endpoint(_ settings: OCRSettings, path: String) throws -> URL {
+        guard let components = URLComponents(string: settings.endpoint), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host), components.user == nil, components.password == nil, components.query == nil, components.fragment == nil, let base = components.url else { throw LMStudioError.invalidEndpoint }
+        return base.appending(path: path)
+    }
+    private func request(_ request: URLRequest) async throws -> Data {
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw LMStudioError.invalidResponse }
+            guard (200..<300).contains(http.statusCode) else { throw LMStudioError.server("HTTP \(http.statusCode): \(String(data: data.prefix(500), encoding: .utf8) ?? "")") }
+            return data
+        } catch let error as LMStudioError { throw error }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw LMStudioError.disconnected(error.localizedDescription) }
+    }
+    func checkConnection(settings: OCRSettings) async throws -> [String] {
+        let url = try endpoint(settings, path: "v1/models")
+        var req = URLRequest(url: url); req.timeoutInterval = min(settings.timeout, 15)
+        struct Models: Decodable { struct Model: Decodable { let id: String }; let data: [Model] }
+        return try JSONDecoder().decode(Models.self, from: await request(req)).data.map(\.id)
+    }
+    func recognize(page: OCRPage, settings: OCRSettings) async throws -> OCRResponse {
+        let image = try ImageProcessor().prepareImage(page: page, settings: settings)
+        let url = try endpoint(settings, path: "v1/chat/completions")
+        let prompt = """
+        あなたは日本語縦書き書籍のOCRです。右列から左列、各列は上から下に、画像の文字を忠実に転写してください。要約、校正、補完、創作は禁止。段落と全角空白、会話、句読点を保持。ルビは｜親文字《よみ》とし重複させない。ページ番号と反復する柱は本文と分け、章見出しは保持。挿絵を説明しない。不明な文字は推測しない。JSONのみを返す。形式: {"pageType":"body|chapter|illustration|blank|unknown","pageNumber":null,"runningHeaders":[],"blocks":[{"type":"paragraph|dialogue|heading|subheading","text":"..."}],"continuesFromPreviousPage":false,"continuesToNextPage":false,"uncertainTexts":[]}
+        """
+        let body: [String: Any] = ["model": settings.model, "temperature": settings.temperature, "max_tokens": settings.maxTokens, "messages": [["role": "user", "content": [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image.base64EncodedString())"]]]]]]
+        var req = URLRequest(url: url); req.httpMethod = "POST"; req.timeoutInterval = settings.timeout; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        struct Completion: Decodable { struct Choice: Decodable { struct Message: Decodable { let content: String? }; let message: Message; let finish_reason: String? }; let choices: [Choice] }
+        var raw = ""
+        for _ in 0...max(0, min(settings.retries, 5)) {
+            let data = try await request(req)
+            guard let choice = try? JSONDecoder().decode(Completion.self, from: data).choices.first else { raw = String(data: data, encoding: .utf8) ?? ""; continue }
+            raw = choice.message.content ?? ""
+            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "```json", with: "").replacingOccurrences(of: "```", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if choice.finish_reason != "length", let bytes = cleaned.data(using: .utf8), let result = try? JSONDecoder().decode(OCRResult.self, from: bytes) {
+                return OCRResponse(result: result, rawResponse: raw, needsReview: !result.uncertainTexts.isEmpty || ((result.pageType == .blank || result.pageType == .illustration) && !result.blocks.isEmpty))
+            }
+        }
+        return OCRResponse(result: nil, rawResponse: raw, needsReview: true)
+    }
+}
