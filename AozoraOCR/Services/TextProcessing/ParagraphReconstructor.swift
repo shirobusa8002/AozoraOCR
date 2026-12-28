@@ -14,7 +14,7 @@ enum ParagraphReconstructionError: LocalizedError {
 }
 /// Uses page geometry only to locate existing text boundaries; it never invents text.
 struct ParagraphReconstructor: Sendable {
-    private struct Column { var x: Int; var top: Int; var bottom: Int }
+    private struct Column { var x: Int; var top: Int; var bottom: Int; var gapBefore: Bool }
     private struct Token { var raw: String; var visible: Int; var character: Character? }
     static func reconstruct(page: OCRPage) throws -> ParagraphReconstruction {
         guard let original = page.result else { throw ParagraphReconstructionError.noResult }
@@ -55,14 +55,14 @@ struct ParagraphReconstructor: Sendable {
             }
             centers.append(position)
         }
-        var columns: [Column] = []; var rowProfiles: [[Int]] = []
+        var columns: [Column] = []; var rowProfiles: [[Int]] = []; var emptyGap = false
         for center in centers {
             let half = max(2, minWidth / 2); let left = max(0, center - half); let right = min(width, center + half + 1)
             var rows = [Int](repeating: 0, count: height)
             for y in 0..<height { for x in left..<right where pixels[y * width + x] < 180 { rows[y] += 1 } }
             let occupied = rows.indices.filter { rows[$0] >= 2 }
-            guard let first = occupied.first, let last = occupied.last else { return unchanged(original, "短い縦列を確認できません。") }
-            columns.append(Column(x: center, top: first, bottom: last)); rowProfiles.append(rows)
+            guard let first = occupied.first, let last = occupied.last else { emptyGap = true; continue }
+            columns.append(Column(x: center, top: first, bottom: last, gapBefore: emptyGap)); emptyGap = false; rowProfiles.append(rows)
         }
         var pitches: [Int] = []
         let minPitch = max(6, Int(Double(height) * 0.016)), maxPitch = max(7, Int(Double(height) * 0.034))
@@ -76,38 +76,56 @@ struct ParagraphReconstructor: Sendable {
         guard pitches.count >= 2 else { return unchanged(original, "文字間隔を推定できません。") }
         let pitch = median(pitches)
         let baseline = columns.map(\.top).sorted()[max(0, columns.count / 5 - 1)]
-        let tokens = tokenize(original.blocks.map(\.text).joined())
+        let blockTokens = original.blocks.map { tokenize($0.text) }
+        let tokens = blockTokens.flatMap { $0 }
+        var existing: [Int] = []; var count = 0
+        for part in blockTokens.dropLast() { count += part.count; existing.append(count) }
         let visibleTotal = tokens.reduce(0) { $0 + $1.visible }
         let counts = columns.map { max(1, Int((Double($0.bottom - $0.top) / Double(pitch)).rounded())) }
         let estimated = counts.reduce(0,+)
         guard abs(estimated - visibleTotal) <= max(8, visibleTotal / 12) else { return unchanged(original, "画像とOCR文字数が一致しません（画像約\(estimated)、OCR \(visibleTotal)）。") }
-        var breaks: [Int] = []; var cumulative = 0
+        let allBoundaries = tokenBoundaries(tokens)
+        let maximumBottom = columns.map(\.bottom).max() ?? 0
+        var geometric: [Int: Bool] = [:]; var cumulative = 0; var lastGeometric = 0
         for index in columns.indices.dropLast() {
             cumulative += counts[index]
             let next = columns[index + 1]
-            guard next.top - baseline > Int(Double(pitch) * 0.55) else { continue }
-            let tolerance = max(5, (index + 1) / 2 + 3)
-            let candidates = tokenBoundaries(tokens).filter { boundary in
-                boundary.position > (breaks.last ?? 0) && abs(boundary.visible - cumulative) <= tolerance && boundary.terminal
+            let shortPrevious = columns[index].bottom < maximumBottom - pitch * 3
+            let indented = next.top - baseline > Int(Double(pitch) * 0.55)
+            let partialIndent = shortPrevious && next.top - baseline >= Int(Double(pitch) * 0.4)
+            guard indented || partialIndent || next.gapBefore else { continue }
+            let tolerance = max(8, index + 5)
+            let candidates = allBoundaries.filter { boundary in
+                boundary.position > lastGeometric && abs(boundary.visible - cumulative) <= tolerance && boundary.terminal
             }
-            guard let closest = candidates.min(by: { abs($0.visible - cumulative) < abs($1.visible - cumulative) }) else { return unchanged(original, "列頭の字下げと句読点を対応付けられません。") }
-            breaks.append(closest.position)
+            guard let closest = candidates.min(by: { abs($0.visible - cumulative) < abs($1.visible - cumulative) }) else { continue }
+            let nearbyOriginal = existing.min(by: { abs($0 - closest.position) < abs($1 - closest.position) })
+            let position = nearbyOriginal.map { abs($0 - closest.position) <= 1 ? $0 : closest.position } ?? closest.position
+            if position > lastGeometric { geometric[position] = indented || next.gapBefore; lastGeometric = position }
         }
-        let boundaries = [0] + breaks + [tokens.count]
+        let boundaries = ([0] + Array(Set(existing + Array(geometric.keys))).sorted() + [tokens.count])
         var rebuilt: [TextBlock] = []
         for index in 0..<(boundaries.count - 1) {
             let range = boundaries[index]..<boundaries[index + 1]
             guard !range.isEmpty else { continue }
             var text = tokens[range].map(\.raw).joined()
-            let isDialogue = text.hasPrefix("「") || text.hasPrefix("『")
-            let indent: Bool
-            if index == 0 { indent = columns[0].top - baseline > Int(Double(pitch) * 0.55) }
-            else { indent = true }
+            let trimmed = text.drop(while: { $0 == "　" || $0 == " " })
+            let isDialogue = trimmed.hasPrefix("「") || trimmed.hasPrefix("『")
+            let indent = index == 0 ? columns[0].top - baseline > Int(Double(pitch) * 0.55) : (geometric[boundaries[index]] ?? false)
             if indent && !isDialogue && !text.hasPrefix("　") && !text.hasPrefix(" ") { text = "　" + text }
-            rebuilt.append(TextBlock(type: isDialogue ? .dialogue : .paragraph, text: text))
+            let originalIndex = existing.filter { $0 <= range.lowerBound }.count
+            let type = isDialogue ? BlockType.dialogue : original.blocks[min(originalIndex, original.blocks.count - 1)].type
+            rebuilt.append(TextBlock(type: type, text: text))
         }
-        var result = original; result.blocks = rebuilt
-        return ParagraphReconstruction(result: result, changed: original.blocks.map(\.text) != rebuilt.map(\.text) || original.blocks.map(\.type) != rebuilt.map(\.type), needsReview: false, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)"])
+        var result = original
+        let sameBlocks = original.blocks.map(\.text) == rebuilt.map(\.text) && original.blocks.map(\.type) == rebuilt.map(\.type)
+        if !sameBlocks { result.blocks = rebuilt }
+        var review = false
+        if columns[0].top - baseline <= Int(Double(pitch) * 0.4), let first = rebuilt.first, first.type == .paragraph, !first.text.hasPrefix("　"), !original.continuesFromPreviousPage {
+            result.continuesFromPreviousPage = true; review = true
+        }
+        let changed = result != original
+        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)" ] + (review ? ["先頭列の継続判定を確認してください。"] : []))
     }
     private static func unchanged(_ result: OCRResult, _ reason: String) -> ParagraphReconstruction { ParagraphReconstruction(result: result, changed: false, needsReview: true, diagnostics: [reason]) }
     private static func median(_ values: [Int]) -> Int { let sorted = values.sorted(); return sorted[sorted.count / 2] }
@@ -125,10 +143,14 @@ struct ParagraphReconstructor: Sendable {
     }
     private struct Boundary { var position: Int; var visible: Int; var terminal: Bool }
     private static func tokenBoundaries(_ tokens: [Token]) -> [Boundary] {
-        var visible = 0; var result: [Boundary] = []
+        var visible = 0; var result: [Boundary] = []; var quoteDepth = 0
         for (index, token) in tokens.enumerated() {
             visible += token.visible
-            let terminal = token.character.map { "。！？!?」』".contains($0) } ?? false
+            if let character = token.character {
+                if character == "「" || character == "『" { quoteDepth += 1 }
+                if character == "」" || character == "』" { quoteDepth = max(0, quoteDepth - 1) }
+            }
+            let terminal = quoteDepth == 0 && (token.character.map { "。！？!?」』".contains($0) } ?? false)
             result.append(Boundary(position: index + 1, visible: visible, terminal: terminal))
         }
         return result
