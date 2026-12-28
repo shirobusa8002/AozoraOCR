@@ -41,7 +41,7 @@ Xcodeで生成されたプロジェクトを開き、AozoraOCRスキームで実
 
 ```sh
 swift Scripts/generate_fixture.swift /tmp/aozora-fixture.jpg
-swiftc AozoraOCR/Models/Models.swift AozoraOCR/Services/ImageProcessing/ImageProcessor.swift AozoraOCR/Services/OCR/LMStudioClient.swift Scripts/verify_ocr.swift -o /tmp/aozora-verify
+swiftc -parse-as-library AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift Scripts/verify_ocr.swift -o /tmp/aozora-verify
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 1280
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560
 ```

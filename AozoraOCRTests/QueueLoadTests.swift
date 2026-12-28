@@ -32,7 +32,12 @@ struct QueueLoadTests {
         model.open(packageURL)
         let start = residentBytes(); var peak = start
         model.start()
-        while model.isRunning { peak = max(peak, residentBytes()); try await Task.sleep(for: .milliseconds(20)) }
+        var nextSample = 50
+        while model.isRunning {
+            let current = residentBytes(); peak = max(peak, current)
+            if model.completedCount >= nextSample { print("300-page sample: page=\(model.completedCount), resident=\(current)"); nextSample += 50 }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let end = residentBytes()
         print("300-page resident bytes: start=\(start), peak=\(peak), end=\(end)")
         #expect(model.completedCount == 300)
