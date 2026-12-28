@@ -37,4 +37,13 @@ Xcodeで生成されたプロジェクトを開き、AozoraOCRスキームで実
 
 両条件でJSON解析は成功し、本文と章見出しの計58文字に対し全角空白2文字が欠落（CER 3.45%）、ルビは1/1一致しました。いずれも単一の合成原稿・単一回の結果であり、実書籍に一般化できません。初期値は2560pxです。
 
-再現するにはLM Studioで上記モデルと設定をロードしてローカルサーバーを起動し、`swift Scripts/generate_fixture.swift` で画像を生成してから `swift Scripts/verify_ocr.swift` の使用方法に従って各サイズを指定します。配布用ビルドが存在する場合は `dist/AozoraOCR.app` から起動できます。
+再現するにはLM Studioで上記モデルと設定をロードしてローカルサーバーを起動し、次を実行します。
+
+```sh
+swift Scripts/generate_fixture.swift /tmp/aozora-fixture.jpg
+swiftc AozoraOCR/Models/Models.swift AozoraOCR/Services/ImageProcessing/ImageProcessor.swift AozoraOCR/Services/OCR/LMStudioClient.swift Scripts/verify_ocr.swift -o /tmp/aozora-verify
+/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 1280
+/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560
+```
+
+配布用ビルドが存在する場合は `dist/AozoraOCR.app` から起動できます。
