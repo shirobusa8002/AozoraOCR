@@ -113,7 +113,7 @@ struct ContentView: View {
                             ForEach(result.blocks.indices, id: \.self) { block in
                                 VStack(alignment: .leading) {
                                     Text(result.blocks[block].type.rawValue).font(.caption).foregroundStyle(.secondary)
-                                    TextEditor(text: $model.project.pages[index].result!.blocks[block].text)
+                                    TextEditor(text: Binding(get: { model.project.pages[index].result?.blocks[block].text ?? "" }, set: { model.project.pages[index].result?.blocks[block].text = $0 }))
                                         .frame(minHeight: 100)
                                         .onChange(of: model.project.pages[index].result?.blocks[block].text) { _, _ in model.project.pages[index].isProofread = true }
                                 }
