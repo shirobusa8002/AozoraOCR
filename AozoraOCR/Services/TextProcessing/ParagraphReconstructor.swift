@@ -125,7 +125,8 @@ struct ParagraphReconstructor: Sendable {
         let sameBlocks = original.blocks.map(\.text) == rebuilt.map(\.text) && original.blocks.map(\.type) == rebuilt.map(\.type)
         if !sameBlocks { result.blocks = rebuilt }
         var review = false
-        if columns[0].top - baseline <= Int(Double(pitch) * 0.4), let first = rebuilt.first, first.type == .paragraph, !first.text.hasPrefix("　"), !original.continuesFromPreviousPage {
+        let hasDistinctIndentGroup = columns.contains { $0.top - baseline > Int(Double(pitch) * 0.55) }
+        if hasDistinctIndentGroup, columns[0].top - baseline <= Int(Double(pitch) * 0.4), let first = rebuilt.first, first.type == .paragraph, !first.text.hasPrefix("　"), !original.continuesFromPreviousPage {
             result.continuesFromPreviousPage = true; review = true
         }
         let changed = result != original
