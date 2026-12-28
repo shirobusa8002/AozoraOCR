@@ -41,7 +41,8 @@ final class ProjectViewModel: ObservableObject {
 
     func newProject() {
         guard !isRunning else { error = "処理を一時停止してから切り替えてください。"; return }
-        pause(); flush(); releaseAccess()
+        guard store == nil || saveNow() else { return }
+        pause(); releaseAccess()
         project = BookProject(); selectedID = nil; store = nil; packageURL = nil
     }
     func openPanel() {
@@ -53,7 +54,8 @@ final class ProjectViewModel: ObservableObject {
         do {
             let newStore = try ProjectStore(url: url)
             var loaded = try newStore.load(BookProject.self)
-            pause(); flush(); releaseAccess()
+            guard store == nil || saveNow() else { return }
+            pause(); releaseAccess()
             for index in loaded.pages.indices {
                 if loaded.pages[index].status == .processing { loaded.pages[index].status = .pending }
                 if let bookmark = loaded.pages[index].bookmark, let resolved = try? SourceBookmark.resolve(bookmark) {
@@ -144,6 +146,18 @@ final class ProjectViewModel: ObservableObject {
         guard project.pages.indices.contains(destination) else { return }
         project.pages.swapAt(i, destination)
         for n in project.pages.indices { project.pages[n].order = n }; scheduleSave()
+    }
+    func splitSelected() {
+        guard let i = selectedIndex, project.pages[i].side == .single else { return }
+        var right = project.pages[i]
+        var left = right
+        right.side = .right; right.crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        left.id = UUID(); left.side = .left; left.crop = CGRect(x: 0, y: 0, width: 0.5, height: 1)
+        right.status = .pending; right.result = nil; right.rawResponse = nil; right.isProofread = false
+        left.status = .pending; left.result = nil; left.rawResponse = nil; left.isProofread = false
+        project.pages[i] = right; project.pages.insert(left, at: i + 1)
+        for n in project.pages.indices { project.pages[n].order = n }
+        scheduleSave()
     }
     func relinkFolder() {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true

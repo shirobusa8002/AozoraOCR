@@ -108,6 +108,7 @@ struct ContentView: View {
                     Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
                 }.disabled(model.isRunning)
                 HStack {
+                    Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single)
                     Button("単ページ") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
                     Button("右ページ") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
                     Button("左ページ") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
