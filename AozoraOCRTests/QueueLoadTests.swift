@@ -25,10 +25,10 @@ struct QueueLoadTests {
         var project = BookProject()
         project.pages = (0..<300).map { OCRPage(sourceURL: imageURL, order: $0) }
         try ProjectStore(url: packageURL, create: true).save(project)
-        let model = ProjectViewModel { page, settings in
+        let model = ProjectViewModel(recognize: { page, settings in
             _ = try ImageProcessor().prepareImage(page: page, settings: settings)
             return OCRResponse(result: OCRResult(blocks: [TextBlock(type: .paragraph, text: "合成本文")]), rawResponse: "{}", needsReview: false)
-        }
+        })
         model.open(packageURL)
         let start = residentBytes(); var peak = start
         model.start()

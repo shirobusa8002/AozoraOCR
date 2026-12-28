@@ -22,7 +22,7 @@ struct QueueTests {
         project.pages[2].isProofread = true
         let store = try ProjectStore(url: url, create: true); try store.save(project)
         let stub = QueueStub()
-        let model = ProjectViewModel { page, settings in try await stub.recognize(page, settings) }
+        let model = ProjectViewModel(recognize: { page, settings in try await stub.recognize(page, settings) })
         model.open(url); model.start()
         while model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.project.pages[0].status == .pending)
@@ -40,7 +40,7 @@ struct QueueTests {
         page.result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "校正済み")]); page.isProofread = true; page.status = .completed
         project.pages = [page]
         try ProjectStore(url: url, create: true).save(project)
-        let model = ProjectViewModel { _, _ in OCRResponse(result: nil, rawResponse: "invalid", needsReview: true) }
+        let model = ProjectViewModel(recognize: { _, _ in OCRResponse(result: nil, rawResponse: "invalid", needsReview: true) })
         model.open(url); model.retrySelected(); model.start(only: page.id)
         while model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.project.pages[0].result?.blocks.first?.text == "校正済み")

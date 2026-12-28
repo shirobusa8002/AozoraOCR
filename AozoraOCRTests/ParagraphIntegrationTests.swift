@@ -17,9 +17,9 @@ struct ParagraphIntegrationTests {
     @Test func newOCRAutomaticallyReconstructsAndPreservesRawResponse() async throws {
         let page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/input.png"), order: 0)
         let url = try package([page]); defer { try? FileManager.default.removeItem(at: url) }
-        let model = ProjectViewModel(reconstruct: Self.mark) { _, _ in
+        let model = ProjectViewModel(reconstruct: Self.mark, recognize: { _, _ in
             OCRResponse(result: OCRResult(blocks: [TextBlock(type: .paragraph, text: "｜星《ほし》")]), rawResponse: "生応答", needsReview: false)
-        }
+        })
         model.open(url); model.start()
         while model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.project.pages[0].result?.blocks[0].text == "　｜星《ほし》")
