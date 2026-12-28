@@ -26,6 +26,7 @@ struct ImageProcessor: Sendable {
                 var p = OCRPage(sourceURL: url, order: pages.count, side: side, crop: crop)
                 p.needsReview = review; p.bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                 p.fileSize = values?.fileSize.map(Int64.init); p.modificationDate = values?.contentModificationDate
+                p.layoutRegions = Self.topRegions(source)
                 return p
             }
             // Split only when a clear central gutter separates ink on both sides.
@@ -35,6 +36,31 @@ struct ImageProcessor: Sendable {
             } else { pages.append(page(.single, CGRect(x: 0, y: 0, width: 1, height: 1), review: Double(width) / Double(height) > 1.25)) }
         }
         return pages
+    }
+    private static func topRegions(_ source: CGImageSource) -> [LayoutRegion] {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 400] as CFDictionary) else { return [] }
+        let w = image.width, h = image.height
+        guard w > 20, h > 20 else { return [] }
+        var pixels = [UInt8](repeating: 255, count: w * h)
+        guard let context = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return [] }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        // Bitmap rows are bottom-up. Look only for isolated marks in the upper quarter.
+        let rows = (0..<(h / 4)).map { y in (0..<w).reduce(0) { $0 + (pixels[(h - 1 - y) * w + $1] < 180 ? 1 : 0) } }
+        var regions: [LayoutRegion] = []
+        var start: Int? = nil
+        for y in 0..<rows.count {
+            if rows[y] > 1, start == nil { start = y }
+            if rows[y] <= 1, let top = start {
+                let end = y
+                if end - top >= 2, y + 4 < rows.count, rows[y..<min(y + 4, rows.count)].allSatisfy({ $0 <= 1 }) {
+                    var minX = w, maxX = 0
+                    for yy in top..<end { for x in 0..<w where pixels[(h - 1 - yy) * w + x] < 180 { minX = min(minX, x); maxX = max(maxX, x) } }
+                    if minX < maxX { regions.append(LayoutRegion(rect: CGRect(x: CGFloat(minX) / CGFloat(w), y: CGFloat(top) / CGFloat(h), width: CGFloat(maxX - minX + 1) / CGFloat(w), height: CGFloat(end - top) / CGFloat(h)), kind: "topCandidate", needsReview: true)) }
+                }
+                start = nil
+            }
+        }
+        return regions
     }
     private static func detectGutter(_ source: CGImageSource) -> CGFloat? {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 400] as CFDictionary) else { return nil }
