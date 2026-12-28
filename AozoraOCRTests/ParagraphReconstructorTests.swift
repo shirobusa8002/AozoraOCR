@@ -6,13 +6,13 @@ import Testing
 
 struct ParagraphReconstructorTests {
     /// A synthetic six-column grid. The dark marks are layout evidence, not OCR text.
-    private func fixture() throws -> URL {
+    private func fixture(allIndented: Bool = false) throws -> URL {
         let width = 640, height = 800
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
         context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         for column in 0..<6 {
-            let top = 40 + ([0, 1, 3, 5].contains(column) ? 24 : 0)
+            let top = 40 + (allIndented || [0, 1, 3, 5].contains(column) ? 24 : 0)
             for row in 0..<12 { context.fill(CGRect(x: 500 - column * 55, y: height - top - row * 24 - 18, width: 18, height: 18)) }
         }
         let image = try #require(context.makeImage())
@@ -59,6 +59,13 @@ struct ParagraphReconstructorTests {
         #expect(single.result.blocks.first?.text.hasPrefix("　") == true)
         let multiple = try ParagraphReconstructor.reconstruct(page: page(url, blocks: [TextBlock(type: .paragraph, text: "  " + String(repeating: line, count: 6))]))
         #expect(multiple.result.blocks.first?.text.hasPrefix("  ") == true)
+    }
+    @Test func uniformColumnStartsDoNotImplyContinuation() throws {
+        let url = try fixture(allIndented: true); defer { try? FileManager.default.removeItem(at: url) }
+        let line = String(repeating: "文", count: 11) + "。"
+        let input = page(url, blocks: [TextBlock(type: .paragraph, text: String(repeating: line, count: 6))])
+        let output = try ParagraphReconstructor.reconstruct(page: input)
+        #expect(!output.result.continuesFromPreviousPage)
     }
     @Test func headingIsReturnedUnchangedWithoutImageAccess() throws {
         let original = page(URL(fileURLWithPath: "/nonexistent"), blocks: [TextBlock(type: .heading, text: "章の見出し")])
