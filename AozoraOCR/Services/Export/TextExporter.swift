@@ -10,7 +10,7 @@ struct TextExporter {
         var previousPage: OCRPage?
         for page in project.pages.sorted(by: { $0.order < $1.order }) where page.status != .excluded {
             guard let result = page.result else { previous = nil; previousPage = nil; continue }
-            for restored in page.heldTexts + page.restoredTexts { output.append(restored) }
+            for restored in page.heldTexts + page.restoredTexts { output.append(format == .markdown ? markdownEmphasis(markdownRuby(restored)) : restored) }
             for (index, block) in result.blocks.enumerated() {
                 let text = format == .markdown ? markdownEmphasis(markdownRuby(block.text)) : block.text
                 let formatted: String
@@ -28,7 +28,7 @@ struct TextExporter {
             }
             previous = result; previousPage = page
         }
-        return output.joined(separator: "\n\n") + (output.isEmpty ? "" : "\n")
+        return output.joined(separator: format == .aozora ? "\n" : "\n\n") + (output.isEmpty ? "" : "\n")
     }
     private static func markdownRuby(_ input: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: "｜([^《｜\\n]+)《([^》\\n]+)》") else { return input }

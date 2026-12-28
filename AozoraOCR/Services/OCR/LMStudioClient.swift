@@ -52,7 +52,7 @@ struct LMStudioClient: Sendable {
         let image = try ImageProcessor().prepareImage(page: page, settings: settings)
         let url = try endpoint(settings, path: "v1/chat/completions")
         let prompt = """
-        あなたは日本語縦書き書籍のOCRです。右列から左列、各列は上から下に、画像の文字を忠実に転写してください。要約、校正、補完、創作は禁止。段落と全角空白、会話、句読点を保持。ルビは｜親文字《よみ》とし重複させない。ページ番号と反復する柱は本文と分け、章見出しは保持。挿絵を説明しない。不明な文字は推測しない。JSONのみを返す。形式: {"pageType":"body|chapter|illustration|blank|unknown","pageNumber":null,"runningHeaders":[],"blocks":[{"type":"paragraph|dialogue|heading|subheading","text":"..."}],"continuesFromPreviousPage":false,"continuesToNextPage":false,"uncertainTexts":[]}
+        あなたは日本語縦書き書籍のOCRです。右列から左列、各列は上から下に、画像の文字を忠実に転写してください。要約、校正、補完、創作は禁止。段落と全角空白、会話、句読点を保持。ルビは｜親文字《よみ》とし重複させない。認識した傍点は 奇跡［＃「奇跡」に傍点］ の形式で記録。ページ番号と反復する柱は本文と分け、章見出しは保持。挿絵を説明しない。不明な文字は推測しない。JSONのみを返す。形式: {"pageType":"body|chapter|illustration|blank|unknown","pageNumber":null,"runningHeaders":[],"blocks":[{"type":"paragraph|dialogue|heading|subheading","text":"..."}],"continuesFromPreviousPage":false,"continuesToNextPage":false,"uncertainTexts":[]}
         """
         let stringArray: [String: Any] = ["type": "array", "items": ["type": "string"]]
         let block: [String: Any] = ["type": "object", "properties": ["type": ["type": "string", "enum": ["paragraph", "dialogue", "heading", "subheading"]], "text": ["type": "string"]], "required": ["type", "text"], "additionalProperties": false]
