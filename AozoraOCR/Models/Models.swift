@@ -36,6 +36,7 @@ struct OCRSettings: Codable, Equatable, Sendable {
     var maxImageDimension: Int = 2560
     var timeout: Double = 300
     var retries: Int = 2
+    var promptVersion: String = "1"
 }
 struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
@@ -52,6 +53,12 @@ struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     var isProofread: Bool = false
     var errorMessage: String? = nil
     var bookmark: Data? = nil
+    var fileSize: Int64? = nil
+    var modificationDate: Date? = nil
+    var deskewAngle: Double = 0
+    var layoutRegions: [LayoutRegion] = []
+    var restoredTexts: [String] = []
+    var excludedTexts: [String] = []
 }
 struct BookProject: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
@@ -59,4 +66,10 @@ struct BookProject: Codable, Identifiable, Equatable, Sendable {
     var author: String = ""
     var pages: [OCRPage] = []
     var settings: OCRSettings = OCRSettings()
+}
+
+struct LayoutRegion: Codable, Equatable, Sendable {
+    var rect: CGRect
+    var kind: String
+    var needsReview: Bool = false
 }
