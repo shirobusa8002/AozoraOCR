@@ -17,7 +17,7 @@ draw("128", x: 90, y: 1600, font: small)
 draw("星の降る夜", x: 760, y: 1600, font: small)
 draw("第一章　旅立ち", x: 140, y: 1500, font: font)
 for (row, character) in "ほしぞら".enumerated() {
-    draw(String(character), x: 1045, y: CGFloat(1150 - row * 23), font: small)
+    draw(String(character), x: 1045, y: CGFloat(1050 - row * 23), font: small)
 }
 let columns = ["　その日の朝、僕は星空を見上げた。", "「もう、こんな時間か……」", "　窓の向こうには、静かな海が広がっていた。"]
 for (index, column) in columns.enumerated() {
