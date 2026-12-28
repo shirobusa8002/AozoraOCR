@@ -8,5 +8,9 @@ final class AozoraOCRUITests: XCTestCase {
         XCTAssertTrue(app.buttons["画像を追加"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["OCR開始"].exists)
         XCTAssertTrue(app.buttons["書き出し"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "起動画面"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 }
