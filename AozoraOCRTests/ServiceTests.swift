@@ -20,6 +20,25 @@ struct ServiceTests {
         #expect(pages[0].needsReview)
         #expect(pages[0].heldTexts == ["章題"])
     }
+    @Test func repeatedHeaderAndPageNumbers() {
+        var pages = (1...3).map { number in
+            var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/\(number).jpg"), order: number)
+            page.result = OCRResult(pageNumber: String(number), runningHeaders: ["書名"], blocks: [TextBlock(type: .paragraph, text: "本文")])
+            return page
+        }
+        PageReview.assess(&pages)
+        #expect(pages.allSatisfy { $0.heldTexts.isEmpty })
+        #expect(pages.allSatisfy { $0.result?.blocks.first?.text == "本文" })
+    }
+    @Test func repeatedEvaluationRemovesAutomaticHold() {
+        var first = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/1.jpg"), order: 0)
+        first.result = OCRResult(runningHeaders: ["書名"])
+        var pages = [first]
+        PageReview.assess(&pages)
+        pages.append(first)
+        PageReview.assess(&pages)
+        #expect(pages[0].heldTexts.isEmpty)
+    }
     @Test func nonlocalEndpointRejected() async {
         var settings = OCRSettings(); settings.endpoint = "http://example.com"
         await #expect(throws: LMStudioError.self) { try await LMStudioClient().checkConnection(settings: settings) }
