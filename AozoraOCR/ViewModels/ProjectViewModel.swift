@@ -85,6 +85,7 @@ final class ProjectViewModel: ObservableObject {
         return store != nil
     }
     func saveAs() {
+        guard !isBusy else { error = "処理を終えてから保存先を変更してください。"; return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "aozoraocr") ?? .package]; panel.nameFieldStringValue = (project.title.isEmpty ? "新規プロジェクト" : project.title) + ".aozoraocr"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { let newStore = try ProjectStore(url: url, create: true); try newStore.save(project); store = newStore; packageURL = url }

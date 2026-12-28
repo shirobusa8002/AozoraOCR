@@ -29,7 +29,7 @@ struct ContentView: View {
         .frame(minWidth: 900, minHeight: 550)
         .toolbar {
             ToolbarItemGroup {
-                Button("画像を追加", systemImage: "plus") { model.addImages() }.help("JPEG・PNGまたはフォルダを追加")
+                Button("画像を追加", systemImage: "plus") { model.addImages() }.disabled(model.isBusy).help("JPEG・PNGまたはフォルダを追加")
                 Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isBusy || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
                 Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning || model.pauseRequested).help("現在のページを終えて一時停止")
                 Button("キャンセル", systemImage: "stop.fill") { model.cancel() }.disabled(!model.isRunning).help("現在のページを中断し未処理に戻す")
@@ -37,9 +37,9 @@ struct ContentView: View {
                     Button("選択ページを復元") { model.reconstructExisting(selectedOnly: true) }.disabled(model.selectedID == nil)
                     Button("未校正ページを一括復元") { model.reconstructExisting(selectedOnly: false) }
                 } label: { Label("段落復元", systemImage: "text.alignleft") }.disabled(model.isBusy || model.project.pages.isEmpty).help("画像とOCR結果から段落・字下げを復元")
-                Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
-                Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.help("書籍全体を検索・置換")
-                Button("設定", systemImage: "gear") { showSettings = true }.help("書籍とOCRの設定")
+                Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.isBusy || model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
+                Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.disabled(model.isBusy).help("書籍全体を検索・置換")
+                Button("設定", systemImage: "gear") { showSettings = true }.disabled(model.isBusy).help("書籍とOCRの設定")
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
@@ -177,7 +177,7 @@ struct ContentView: View {
                         }.disabled(model.isBusy)
                     } else {
                         Text("構造化された本文はありません。")
-                        Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true; model.project.pages[index].status = .completed }
+                        Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true; model.project.pages[index].status = .completed }.disabled(model.isBusy)
                     }
                     if let raw = model.project.pages[index].rawResponse { DisclosureGroup("OCRの生応答") { ScrollView { Text(raw).textSelection(.enabled) }.frame(maxHeight: 160) } }
                 } else {
