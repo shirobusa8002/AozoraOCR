@@ -32,4 +32,21 @@ struct QueueTests {
         #expect(model.project.pages[2].status == .pending)
         #expect(try ProjectStore(url: url).load(BookProject.self).pages[299].status == .completed)
     }
+    @Test func failedReOCRPreservesEditedText() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aozoraocr")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var project = BookProject()
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/page.jpg"), order: 0)
+        page.result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "校正済み")]); page.isProofread = true; page.status = .completed
+        project.pages = [page]
+        try ProjectStore(url: url, create: true).save(project)
+        let model = ProjectViewModel { _, _ in OCRResponse(result: nil, rawResponse: "invalid", needsReview: true) }
+        model.open(url); model.retrySelected(); model.start(only: page.id)
+        while model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.project.pages[0].result?.blocks.first?.text == "校正済み")
+        #expect(model.project.pages[0].isProofread)
+        #expect(model.project.pages[0].rawResponse == "invalid")
+        #expect(model.project.pages[0].needsReview)
+    }
+
 }
