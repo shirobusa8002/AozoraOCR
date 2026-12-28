@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import AppKit
 @testable import AozoraOCR
 
 struct ServiceTests {
@@ -40,6 +41,28 @@ struct ServiceTests {
         pages.append(first)
         PageReview.assess(&pages)
         #expect(pages[0].heldTexts.isEmpty)
+    }
+    @Test func upperCandidateIsNotMirrored() throws {
+        let image = NSImage(size: NSSize(width: 400, height: 600))
+        image.lockFocus(); NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 400, height: 600).fill()
+        NSColor.black.setFill(); NSRect(x: 80, y: 530, width: 70, height: 12).fill(); image.unlockFocus()
+        let data = try #require(NSBitmapImageRep(data: try #require(image.tiffRepresentation))?.representation(using: .jpeg, properties: [:]))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try data.write(to: url)
+        let page = try #require(ImageProcessor().importPages(urls: [url]).first)
+        #expect(page.layoutRegions.contains { $0.rect.minY < 0.15 })
+    }
+    @Test func illustrationWithTextRequiresReview() {
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/1.jpg"), order: 0)
+        page.result = OCRResult(pageType: .illustration, blocks: [TextBlock(type: .paragraph, text: "幻覚")])
+        var pages = [page]; PageReview.assess(&pages)
+        #expect(pages[0].needsReview)
+    }
+    @Test func emphasisIsRendered() {
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/1.jpg"), order: 0)
+        page.result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "それは奇跡［＃「奇跡」に傍点］だった。")])
+        #expect(TextExporter.render(project: BookProject(pages: [page]), format: .markdown).contains("<span style=\"text-emphasis: sesame\">奇跡</span>"))
     }
     @Test func nonlocalEndpointRejected() async {
         var settings = OCRSettings(); settings.endpoint = "http://example.com"
