@@ -108,11 +108,19 @@ struct ContentView: View {
             VStack(alignment: .leading) {
                 Picker("表示", selection: $preview) { Text("本文").tag(0); Text("青空文庫").tag(1); Text("Markdown").tag(2) }.pickerStyle(.segmented)
                 if preview == 0 {
-                    TextEditor(text: Binding(get: { model.project.pages[index].result?.blocks.map(\.text).joined(separator: "\n\n") ?? "" }, set: { text in
-                        if model.project.pages[index].result == nil { model.project.pages[index].result = OCRResult() }
-                        model.project.pages[index].result?.blocks = [TextBlock(type: .paragraph, text: text)]
-                        model.project.pages[index].isProofread = true
-                    })).font(.body).disabled(model.isRunning)
+                    if let result = model.project.pages[index].result {
+                        ScrollView {
+                            ForEach(result.blocks.indices, id: \.self) { block in
+                                VStack(alignment: .leading) {
+                                    Text(result.blocks[block].type.rawValue).font(.caption).foregroundStyle(.secondary)
+                                    TextEditor(text: $model.project.pages[index].result!.blocks[block].text)
+                                        .frame(minHeight: 100)
+                                        .onChange(of: model.project.pages[index].result?.blocks[block].text) { _, _ in model.project.pages[index].isProofread = true }
+                                }
+                            }
+                        }.disabled(model.isRunning)
+                    } else if let raw = model.project.pages[index].rawResponse { ScrollView { Text(raw).textSelection(.enabled) } }
+                    else { Text("OCR結果はまだありません。") }
                 } else {
                     let pageProject = BookProject(title: "", author: "", pages: [model.project.pages[index]], settings: model.project.settings)
                     ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
@@ -130,7 +138,7 @@ struct ContentView: View {
                 }
                 if let message = model.project.pages[index].errorMessage { Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                 HStack {
-                    Button("再OCR") { model.retrySelected(); model.start() }
+                    Button("再OCR") { model.retrySelected(); model.start(only: model.selectedID) }
                     Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].isProofread = true }
                 }.disabled(model.isRunning)
             }.padding(8)

@@ -18,6 +18,7 @@ final class ProjectViewModel: ObservableObject {
     private var activity: NSObjectProtocol?
     private var accessURLs: [URL] = []
     private var saveTask: Task<Void, Never>?
+    private var onlyPageID: UUID?
 
     enum PageFilter: String, CaseIterable, Identifiable {
         case all = "すべて", pending = "未処理", completed = "処理済み", review = "要確認", failed = "エラー"
@@ -39,6 +40,7 @@ final class ProjectViewModel: ObservableObject {
     var remainingCount: Int { project.pages.filter { $0.status == .pending }.count }
 
     func newProject() {
+        guard !isRunning else { error = "処理を一時停止してから切り替えてください。"; return }
         pause(); flush(); releaseAccess()
         project = BookProject(); selectedID = nil; store = nil; packageURL = nil
     }
@@ -47,6 +49,7 @@ final class ProjectViewModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
     func open(_ url: URL) {
+        guard !isRunning else { error = "処理を一時停止してから開いてください。"; return }
         do {
             let newStore = try ProjectStore(url: url)
             var loaded = try newStore.load(BookProject.self)
@@ -69,9 +72,9 @@ final class ProjectViewModel: ObservableObject {
         do { let newStore = try ProjectStore(url: url, create: true); try newStore.save(project); store = newStore; packageURL = url }
         catch { self.error = error.localizedDescription }
     }
-    func saveNow() {
-        guard let store else { return }
-        do { try store.save(project) } catch { self.error = error.localizedDescription }
+    @discardableResult func saveNow() -> Bool {
+        guard let store else { return false }
+        do { try store.save(project); return true } catch { self.error = error.localizedDescription; return false }
     }
     func scheduleSave() {
         saveTask?.cancel()
@@ -84,17 +87,16 @@ final class ProjectViewModel: ObservableObject {
         if panel.runModal() == .OK { importURLs(panel.urls) }
     }
     func importURLs(_ urls: [URL]) {
-        do {
-            let pages = try ImageProcessor().importPages(urls: urls)
-            var added = pages
-            for i in added.indices {
-                added[i].order = project.pages.count + i
-                added[i].bookmark = try? SourceBookmark.make(for: added[i].sourceURL)
-            }
-            project.pages.append(contentsOf: added)
-            if selectedID == nil { selectedID = added.first?.id }
-            scheduleSave()
-        } catch { self.error = error.localizedDescription }
+        guard !isRunning else { error = "処理を一時停止してから画像を追加してください。"; return }
+        Task {
+            do {
+                var added = try await Task.detached { try ImageProcessor().importPages(urls: urls) }.value
+                for i in added.indices { added[i].order = project.pages.count + i }
+                project.pages.append(contentsOf: added)
+                if selectedID == nil { selectedID = added.first?.id }
+                scheduleSave()
+            } catch { self.error = error.localizedDescription }
+        }
     }
     func checkConnection() {
         connection = "確認中"
@@ -103,9 +105,10 @@ final class ProjectViewModel: ObservableObject {
             catch { connection = "未接続"; self.error = error.localizedDescription }
         }
     }
-    func start() {
+    func start(only id: UUID? = nil) {
         guard !isRunning else { return }
         if store == nil { saveAs(); guard store != nil else { return } }
+        onlyPageID = id
         isRunning = true
         activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "OCR処理中")
         task = Task { await runQueue() }
@@ -114,23 +117,24 @@ final class ProjectViewModel: ObservableObject {
     private func endActivity() { if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil } }
     private func runQueue() async {
         defer { isRunning = false; endActivity(); saveNow() }
-        while !Task.isCancelled, let index = project.pages.firstIndex(where: { $0.status == .pending && !$0.isProofread }) {
+        while !Task.isCancelled, let index = project.pages.firstIndex(where: { $0.status == .pending && !$0.isProofread && (onlyPageID == nil || $0.id == onlyPageID) }) {
             let id = project.pages[index].id
-            project.pages[index].status = .processing; saveNow()
+            project.pages[index].status = .processing; if !saveNow() { project.pages[index].status = .pending; break }
             let start = Date()
             do {
                 let response = try await LMStudioClient().recognize(page: project.pages[index], settings: project.settings)
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 project.pages[i].result = response.result; project.pages[i].rawResponse = response.rawResponse
-                project.pages[i].needsReview = response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
+                project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
                 let duration = Date().timeIntervalSince(start); elapsedPerPage = elapsedPerPage.map { ($0 + duration) / 2 } ?? duration
             } catch {
                 guard let i = project.pages.firstIndex(where: { $0.id == id }) else { continue }
                 if Task.isCancelled { project.pages[i].status = .pending; break }
+                if case LMStudioError.disconnected = error { project.pages[i].status = .pending; connection = "未接続"; self.error = "LM Studioとの接続が切れました。接続を確認して再開してください。"; saveNow(); break }
                 project.pages[i].status = .failed; project.pages[i].errorMessage = error.localizedDescription
-                if (error as NSError).domain == NSURLErrorDomain { connection = "未接続"; self.error = "LM Studioとの接続が切れました。接続を確認して再開してください。"; saveNow(); break }
             }
-            saveNow()
+            PageReview.assess(&project.pages)
+            if !saveNow() { break }
         }
     }
     func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].isProofread = false; scheduleSave() }
