@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CoreGraphics
 import ImageIO
@@ -12,7 +13,8 @@ struct ImageImportTests {
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         if wide { for x in [70, 100, 130, 400, 430, 460] { context.fill(CGRect(x: x, y: 60, width: 10, height: 250)) } }
         let image = try #require(context.makeImage())
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
+        let type = url.pathExtension.lowercased() == "png" ? "public.png" : "public.jpeg"
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil); #expect(CGImageDestinationFinalize(destination))
     }
     @Test func naturalOrderAndMixedSpread() throws {
@@ -24,4 +26,29 @@ struct ImageImportTests {
         #expect(pages.map(\.sourceURL.lastPathComponent) == ["1.jpg", "2.jpg", "2.jpg", "10.jpg"])
         #expect(pages.map(\.side) == [.single, .right, .left, .single])
     }
+    @Test func pngAndJpegMixedFolderAndIndividualInput() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let png = directory.appendingPathComponent("2.PNG")
+        let jpeg = directory.appendingPathComponent("10.jpg")
+        let pngSpread = directory.appendingPathComponent("1.png")
+        try writeImage(png, wide: false)
+        try writeImage(jpeg, wide: false)
+        try writeImage(pngSpread, wide: true)
+        try Data("ignored".utf8).write(to: directory.appendingPathComponent("3.txt"))
+        let folderPages = try ImageProcessor().importPages(urls: [directory])
+        #expect(folderPages.map(\.sourceURL.lastPathComponent) == ["1.png", "1.png", "2.PNG", "10.jpg"])
+        #expect(folderPages.map(\.side) == [.right, .left, .single, .single])
+        let individual = try ImageProcessor().importPages(urls: [jpeg, png])
+        #expect(individual.map(\.sourceURL.lastPathComponent) == ["2.PNG", "10.jpg"])
+        let page = try #require(individual.first)
+        let prepared = try ImageProcessor().prepareImage(page: page, settings: OCRSettings())
+        let preparedSource = try #require(CGImageSourceCreateWithData(prepared as CFData, nil))
+        #expect(CGImageSourceGetType(preparedSource) as String? == "public.jpeg")
+        #expect(NSImage(contentsOf: png) != nil)
+        let source = try #require(CGImageSourceCreateWithURL(png as CFURL, nil))
+        #expect(CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 80] as CFDictionary) != nil)
+    }
+
 }
