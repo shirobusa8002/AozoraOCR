@@ -31,13 +31,19 @@ struct TextExporter {
         return output.joined(separator: format == .aozora ? "\n" : "\n\n") + (output.isEmpty ? "" : "\n")
     }
     private static func markdownRuby(_ input: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "｜([^《｜\\n]+)《([^》\\n]+)》") else { return input }
+        // Match complete existing ruby elements and HTML tags first so they stay intact.
+        // Explicit Aozora ruby takes priority over the implicit Han-only form.
+        let pattern = "(?is:<ruby\\b[^>]*>.*?</ruby\\s*>)|<[^>]*>|｜([^《｜\\n<>]+)《([^》\\n<>]+)》|([\\p{Han}]+)《([^》\\n<>]+)》"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return input }
         let ns = input as NSString
         var output = input
         for match in regex.matches(in: input, range: NSRange(location: 0, length: ns.length)).reversed() {
-            let base = escape(ns.substring(with: match.range(at: 1)))
-            let reading = escape(ns.substring(with: match.range(at: 2)))
-            if let range = Range(match.range, in: output) { output.replaceSubrange(range, with: "<ruby>\(base)<rt>\(reading)</rt></ruby>") }
+            let baseRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 3)
+            let readingRange = match.range(at: 2).location != NSNotFound ? match.range(at: 2) : match.range(at: 4)
+            guard baseRange.location != NSNotFound, readingRange.location != NSNotFound, let range = Range(match.range, in: output) else { continue }
+            let base = escape(ns.substring(with: baseRange))
+            let reading = escape(ns.substring(with: readingRange))
+            output.replaceSubrange(range, with: "<ruby>\(base)<rt>\(reading)</rt></ruby>")
         }
         return output
     }
