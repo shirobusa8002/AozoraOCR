@@ -11,6 +11,9 @@ final class ProjectViewModel: ObservableObject {
     @Published var connection = "未確認"
     @Published var error: String?
     @Published var isRunning = false
+    @Published private(set) var isReconstructing = false
+    @Published private(set) var reconstructionProgress = ""
+    var isBusy: Bool { isRunning || isReconstructing }
     @Published var elapsedPerPage: Double?
     @Published var packageURL: URL?
     private var store: ProjectStore?
@@ -21,8 +24,10 @@ final class ProjectViewModel: ObservableObject {
     private var onlyPageID: UUID?
     @Published private(set) var pauseRequested = false
     private let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
-    init(recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
+    private let reconstruct: @Sendable (OCRPage) throws -> ParagraphReconstruction
+    init(recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }, reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }) {
         self.recognize = recognize
+        self.reconstruct = reconstruct
     }
 
     enum PageFilter: String, CaseIterable, Identifiable {
@@ -45,7 +50,7 @@ final class ProjectViewModel: ObservableObject {
     var remainingCount: Int { project.pages.filter { $0.status == .pending }.count }
 
     func newProject() {
-        guard !isRunning else { error = "処理を一時停止してから切り替えてください。"; return }
+        guard !isBusy else { error = "処理を終えてから切り替えてください。"; return }
         guard prepareForSwitch() else { return }
         pause(); releaseAccess()
         project = BookProject(); selectedID = nil; store = nil; packageURL = nil
@@ -55,7 +60,7 @@ final class ProjectViewModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
     func open(_ url: URL) {
-        guard !isRunning else { error = "処理を一時停止してから開いてください。"; return }
+        guard !isBusy else { error = "処理を終えてから開いてください。"; return }
         do {
             let newStore = try ProjectStore(url: url)
             var loaded = try newStore.load(BookProject.self)
@@ -100,7 +105,7 @@ final class ProjectViewModel: ObservableObject {
         if panel.runModal() == .OK { importURLs(panel.urls) }
     }
     func importURLs(_ urls: [URL]) {
-        guard !isRunning else { error = "処理を一時停止してから画像を追加してください。"; return }
+        guard !isBusy else { error = "処理を終えてから画像を追加してください。"; return }
         let projectID = project.id
         Task {
             do {
@@ -121,7 +126,7 @@ final class ProjectViewModel: ObservableObject {
         }
     }
     func start(only id: UUID? = nil) {
-        guard !isRunning else { return }
+        guard !isBusy else { return }
         if store == nil { saveAs(); guard store != nil else { return } }
         onlyPageID = id
         pauseRequested = false
@@ -141,13 +146,29 @@ final class ProjectViewModel: ObservableObject {
             do {
                 let response = try await recognize(project.pages[index], project.settings)
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
+                var reconstruction: ParagraphReconstruction?
+                var reconstructionError: Error?
+                if let result = response.result, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed {
+                    var candidate = project.pages[i]; candidate.result = result
+                    let input = candidate
+                    let worker = reconstruct
+                    do { reconstruction = try await Task.detached(priority: .utility) { try worker(input) }.value }
+                    catch { reconstructionError = error }
+                }
+                guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 if let result = response.result {
-                    project.pages[i].result = result
+                    project.pages[i].result = reconstruction?.result ?? result
                     project.pages[i].isProofread = false
                     project.pages[i].restoredTexts = []
                     project.pages[i].heldTexts = []
                     project.pages[i].excludedTexts = []
                     project.pages[i].reviewReasons.removeAll { $0 == "model" || $0 == "response" }
+                }
+                if let reconstruction {
+                    project.pages[i].reviewReasons.removeAll { $0 == "paragraph" }
+                    if reconstruction.needsReview { project.pages[i].reviewReasons.append("paragraph") }
+                } else if reconstructionError != nil {
+                    if !project.pages[i].reviewReasons.contains("paragraph") { project.pages[i].reviewReasons.append("paragraph") }
                 }
                 project.pages[i].rawResponse = response.rawResponse
                 if response.needsReview { project.pages[i].reviewReasons.append(response.result == nil ? "response" : "model") }; project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
@@ -162,6 +183,39 @@ final class ProjectViewModel: ObservableObject {
             }
             PageReview.assess(&project.pages)
             if !saveNow() { break }
+        }
+    }
+    /// Reprocess only unedited, unconfirmed results. Snapshot checks prevent delayed writes over edits.
+    func reconstructExisting(selectedOnly: Bool) {
+        guard !isBusy else { return }
+        let ids = project.pages.filter { $0.result != nil && !$0.isProofread && !$0.reviewConfirmed && $0.status != .excluded && (!selectedOnly || $0.id == selectedID) }.map(\.id)
+        guard !ids.isEmpty else { error = "対象となる未校正・未確認のOCR結果がありません。"; return }
+        let projectID = project.id
+        let worker = reconstruct
+        isReconstructing = true
+        Task {
+            defer { isReconstructing = false; reconstructionProgress = "" }
+            var failures = 0
+            for (position, id) in ids.enumerated() {
+                guard project.id == projectID, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
+                let snapshot = project.pages[i]
+                reconstructionProgress = "段落復元 \(position + 1) / \(ids.count)"
+                do {
+                    let output = try await Task.detached(priority: .utility) { try worker(snapshot) }.value
+                    guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
+                    project.pages[current].result = output.result
+                    project.pages[current].reviewReasons.removeAll { $0 == "paragraph" }
+                    if output.needsReview { project.pages[current].reviewReasons.append("paragraph") }
+                } catch {
+                    guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
+                    if !project.pages[current].reviewReasons.contains("paragraph") { project.pages[current].reviewReasons.append("paragraph") }
+                    failures += 1
+                }
+                PageReview.assess(&project.pages)
+                if store != nil && !saveNow() { return }
+            }
+            if failures > 0 { error = "\(failures)ページの画像を解析できませんでした。元のOCR結果を保持し、要確認にしました。" }
+            scheduleSave()
         }
     }
     func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].reviewConfirmed = false; scheduleSave() }

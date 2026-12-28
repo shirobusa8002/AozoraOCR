@@ -20,6 +20,7 @@ struct ContentView: View {
             HStack {
                 Text("Muse Glimmer: \(model.connection)")
                 Spacer()
+                if model.isReconstructing { Text(model.reconstructionProgress) }
                 if let average = model.elapsedPerPage, model.isRunning { Text("残り約 \(Int(average * Double(model.remainingCount) / 60)) 分") }
                 Text("\(model.completedCount) / \(model.project.pages.count) ページ")
                 ProgressView(value: Double(model.completedCount), total: Double(max(1, model.project.pages.count))).frame(width: 140)
@@ -29,9 +30,13 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button("画像を追加", systemImage: "plus") { model.addImages() }.help("JPEG・PNGまたはフォルダを追加")
-                Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isRunning || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
+                Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isBusy || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
                 Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning || model.pauseRequested).help("現在のページを終えて一時停止")
                 Button("キャンセル", systemImage: "stop.fill") { model.cancel() }.disabled(!model.isRunning).help("現在のページを中断し未処理に戻す")
+                Menu {
+                    Button("選択ページを復元") { model.reconstructExisting(selectedOnly: true) }.disabled(model.selectedID == nil)
+                    Button("未校正ページを一括復元") { model.reconstructExisting(selectedOnly: false) }
+                } label: { Label("段落復元", systemImage: "text.alignleft") }.disabled(model.isBusy || model.project.pages.isEmpty).help("画像とOCR結果から段落・字下げを復元")
                 Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
                 Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.help("書籍全体を検索・置換")
                 Button("設定", systemImage: "gear") { showSettings = true }.help("書籍とOCRの設定")
@@ -75,7 +80,7 @@ struct ContentView: View {
                 Button("↑") { model.moveSelected(-1) }.disabled(model.selectedIndex == nil).help("選択ページを上へ移動"); Button("↓") { model.moveSelected(1) }.disabled(model.selectedIndex == nil).help("選択ページを下へ移動")
                 Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }.disabled(model.selectedIndex == nil)
                 Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
-            }.disabled(model.isRunning)
+            }.disabled(model.isBusy)
         }.padding(8)
     }
     private func status(_ page: OCRPage) -> String {
@@ -116,17 +121,17 @@ struct ContentView: View {
                     Button("－") { zoom = max(0.25, zoom - 0.25) }; Text("\(Int(zoom * 100))%")
                     Button("＋") { zoom = min(4, zoom + 0.25) }; Button("フィット") { zoom = 1 }
                     Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
-                }.disabled(model.isRunning)
-                HStack { Text("傾き \(page.deskewAngle, specifier: "%.1f")°"); Slider(value: $model.project.pages[index].deskewAngle, in: -10...10, step: 0.1); Button("リセット") { model.project.pages[index].deskewAngle = 0 } }.disabled(model.isRunning)
+                }.disabled(model.isBusy)
+                HStack { Text("傾き \(page.deskewAngle, specifier: "%.1f")°"); Slider(value: $model.project.pages[index].deskewAngle, in: -10...10, step: 0.1); Button("リセット") { model.project.pages[index].deskewAngle = 0 } }.disabled(model.isBusy)
                 Menu("ページの分割・結合") {
                     Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single || page.result != nil)
                     Button("見開きを結合") { model.mergeSelected() }.disabled(page.side == .single || page.result != nil)
                     Button("単ページとして扱う") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
                     Button("右ページとして扱う") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
                     Button("左ページとして扱う") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
-                }.disabled(model.isRunning)
+                }.disabled(model.isBusy)
                 if page.side != .single {
-                    HStack { Text("分割位置"); Slider(value: Binding(get: { page.side == .right ? page.crop.minX : page.crop.maxX }, set: { model.adjustSplit($0) }), in: 0.1...0.9) }.disabled(model.isRunning)
+                    HStack { Text("分割位置"); Slider(value: Binding(get: { page.side == .right ? page.crop.minX : page.crop.maxX }, set: { model.adjustSplit($0) }), in: 0.1...0.9) }.disabled(model.isBusy)
                 }
                 DisclosureGroup("OCR対象範囲（緑枠、0〜1）") {
                     HStack {
@@ -137,7 +142,7 @@ struct ContentView: View {
                         Text("幅"); Slider(value: $model.project.pages[index].crop.size.width, in: 0.05...1)
                         Text("高"); Slider(value: $model.project.pages[index].crop.size.height, in: 0.05...1)
                     }
-                }.disabled(model.isRunning)
+                }.disabled(model.isBusy)
             }.padding(8)
         } else {
             ContentUnavailableView {
@@ -169,7 +174,7 @@ struct ContentView: View {
                                     if block.text.contains("《") || block.text.contains("判読") { Text("ルビ・判読箇所: " + block.text).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                                 }
                             }
-                        }.disabled(model.isRunning)
+                        }.disabled(model.isBusy)
                     } else {
                         Text("構造化された本文はありません。")
                         Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true; model.project.pages[index].status = .completed }
@@ -183,7 +188,7 @@ struct ContentView: View {
                     HStack {
                         Toggle("前ページから続く", isOn: Binding(get: { model.project.pages[index].result?.continuesFromPreviousPage ?? false }, set: { model.project.pages[index].result?.continuesFromPreviousPage = $0; model.project.pages[index].isProofread = true }))
                         Toggle("次ページへ続く", isOn: Binding(get: { model.project.pages[index].result?.continuesToNextPage ?? false }, set: { model.project.pages[index].result?.continuesToNextPage = $0; model.project.pages[index].isProofread = true }))
-                    }.disabled(model.isRunning)
+                    }.disabled(model.isBusy)
                     if !result.uncertainTexts.isEmpty { Text("判読要確認: " + result.uncertainTexts.joined(separator: "、")).foregroundStyle(.orange) }
                     let candidates = Array(Set([result.pageNumber].compactMap { $0 } + result.runningHeaders + model.project.pages[index].heldTexts + model.project.pages[index].restoredTexts + model.project.pages[index].excludedTexts)).sorted()
                     ForEach(candidates, id: \.self) { candidate in
@@ -194,14 +199,15 @@ struct ContentView: View {
                             Menu("変更") {
                                 ForEach(["保留", "除外", "復元"], id: \.self) { choice in Button(choice) { model.classifyCandidate(candidate, as: choice) } }
                             }
-                        }.disabled(model.isRunning)
+                        }.disabled(model.isBusy)
                     }
                 }
+                if model.project.pages[index].reviewReasons.contains("paragraph") { Text("段落・字下げの復元を確認してください。原稿画像を開けない場合もあります。").font(.caption).foregroundStyle(.orange) }
                 if let message = model.project.pages[index].errorMessage { Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                 HStack {
                     Button("再OCR") { model.retrySelected(); model.start(only: model.selectedID) }
                     Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].reviewConfirmed = true }
-                }.disabled(model.isRunning)
+                }.disabled(model.isBusy)
             }.padding(8)
         } else { ContentUnavailableView("OCR結果", systemImage: "text.page", description: Text("画像を追加してページを選択してください。")) .frame(maxWidth: .infinity, maxHeight: .infinity) }
     }

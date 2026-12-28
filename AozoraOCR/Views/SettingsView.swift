@@ -16,7 +16,7 @@ struct SettingsView: View {
                 TextField("再試行回数", value: $model.project.settings.retries, format: .number)
                 HStack { Button("接続確認") { model.checkConnection() }; Text(model.connection) }
                 Button("画像フォルダを再指定…") { model.relinkFolder() }
-            }.disabled(model.isRunning)
+            }.disabled(model.isBusy)
             HStack { Spacer(); Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding().frame(width: 480)
     }
@@ -47,7 +47,7 @@ struct SearchView: View {
                         }
                         if changed { model.project.pages[i].result = result; model.project.pages[i].isProofread = true }
                     }
-                }.disabled(query.isEmpty || model.isRunning)
+                }.disabled(query.isEmpty || model.isBusy)
                 Spacer(); Button("閉じる") { dismiss() }
             }
         }.padding().frame(width: 420)
