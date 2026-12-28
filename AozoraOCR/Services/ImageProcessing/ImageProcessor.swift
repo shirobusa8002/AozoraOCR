@@ -24,7 +24,7 @@ struct ImageProcessor: Sendable {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             func page(_ side: PageSide, _ crop: CGRect, review: Bool = false) -> OCRPage {
                 var p = OCRPage(sourceURL: url, order: pages.count, side: side, crop: crop)
-                p.needsReview = review; p.bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+                p.needsReview = review; if review { p.reviewReasons.append("image") }; p.bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                 p.fileSize = values?.fileSize.map(Int64.init); p.modificationDate = values?.contentModificationDate
                 p.layoutRegions = Self.topRegions(source)
                 return p
@@ -74,8 +74,21 @@ struct ImageProcessor: Sendable {
         let right = ink[(w * 5 / 8)..<(w * 7 / 8)].reduce(0, +)
         guard left > h, right > h else { return nil }
         let candidates = (w * 43 / 100)..<(w * 57 / 100)
-        guard let x = candidates.min(by: { ink[$0] < ink[$1] }), ink[x] < h / 40 else { return nil }
-        return CGFloat(x) / CGFloat(w)
+        let clear = candidates.filter { ink[$0] < max(1, h / 40) }
+        guard !clear.isEmpty else { return nil }
+        var runs: [ClosedRange<Int>] = []
+        var start = clear[0], last = clear[0]
+        for x in clear.dropFirst() {
+            if x != last + 1 { runs.append(start...last); start = x }
+            last = x
+        }
+        runs.append(start...last)
+        guard let best = runs.max(by: { a, b in
+            let scoreA = Double(a.count) - Double(abs((a.lowerBound + a.upperBound) / 2 - w / 2)) * 0.5
+            let scoreB = Double(b.count) - Double(abs((b.lowerBound + b.upperBound) / 2 - w / 2)) * 0.5
+            return scoreA < scoreB
+        }) else { return nil }
+        return CGFloat((best.lowerBound + best.upperBound) / 2) / CGFloat(w)
     }
     func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
         var stale = false

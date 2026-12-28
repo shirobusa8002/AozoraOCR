@@ -27,7 +27,9 @@ struct PageReview {
             if let number = result.pageNumber, let value = Int(number) {
                 let previous = index > 0 ? pages[index - 1].result?.pageNumber.flatMap(Int.init) : nil
                 let next = index + 1 < pages.count ? pages[index + 1].result?.pageNumber.flatMap(Int.init) : nil
-                if previous != value - 1 && next != value + 1 { held.append(number) }
+                let follows = previous.map { $0 < Int.max && $0 + 1 == value } ?? false
+                let precedes = next.map { value < Int.max && value + 1 == $0 } ?? false
+                if !follows && !precedes { held.append(number) }
             } else if let number = result.pageNumber { held.append(number) }
             pages[index].heldTexts = held
             pages[index].reviewReasons.removeAll { $0 == "furniture" || $0 == "boundary" }
@@ -35,7 +37,8 @@ struct PageReview {
             if index > 0, let previous = pages[index - 1].result, previous.continuesToNextPage != result.continuesFromPreviousPage {
                 pages[index].reviewReasons.append("boundary")
             }
-            if !result.uncertainTexts.isEmpty && !pages[index].reviewReasons.contains("model") { pages[index].reviewReasons.append("model") }
+            let modelWarning = !result.uncertainTexts.isEmpty || ((result.pageType == .blank || result.pageType == .illustration) && !result.blocks.isEmpty)
+            if modelWarning && !pages[index].reviewReasons.contains("model") { pages[index].reviewReasons.append("model") }
             pages[index].needsReview = !pages[index].reviewConfirmed && !pages[index].reviewReasons.isEmpty
         }
     }

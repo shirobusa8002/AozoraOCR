@@ -33,7 +33,7 @@ struct OCRSettings: Codable, Equatable, Sendable {
     var model: String = "huihui-muse-glimmer-1.5-30b-abliterated"
     var temperature: Double = 0
     var maxTokens: Int = 4096
-    var maxImageDimension: Int = 1280
+    var maxImageDimension: Int = 2560
     var timeout: Double = 300
     var retries: Int = 2
     var promptVersion: String = "1"
