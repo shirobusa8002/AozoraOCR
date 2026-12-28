@@ -205,8 +205,10 @@ final class ProjectViewModel: ObservableObject {
                     let output = try await Task.detached(priority: .utility) { try worker(snapshot) }.value
                     guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
                     project.pages[current].result = output.result
-                    project.pages[current].reviewReasons.removeAll { $0 == "paragraph" }
-                    if output.needsReview { project.pages[current].reviewReasons.append("paragraph") }
+                    // A repeat may be idempotent even though its previous correction still needs review.
+                    if output.needsReview && !project.pages[current].reviewReasons.contains("paragraph") {
+                        project.pages[current].reviewReasons.append("paragraph")
+                    }
                 } catch {
                     guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
                     if !project.pages[current].reviewReasons.contains("paragraph") { project.pages[current].reviewReasons.append("paragraph") }
