@@ -9,6 +9,7 @@ enum ImageProcessingError: LocalizedError {
     var errorDescription: String? { switch self { case .invalidImage: "JPEG画像を読み込めません。"; case .invalidCrop: "画像の切り抜き範囲が不正です。" } }
 }
 struct ImageProcessor: Sendable {
+    private static let imageContext = CIContext(options: [.useSoftwareRenderer: true])
     func importPages(urls: [URL]) throws -> [OCRPage] {
         var files: [URL] = []
         for url in urls {
@@ -101,9 +102,13 @@ struct ImageProcessor: Sendable {
         guard !c.isNull, c.width > 0, c.height > 0, let cropped = image.cropping(to: CGRect(x: c.minX * CGFloat(image.width), y: c.minY * CGFloat(image.height), width: c.width * CGFloat(image.width), height: c.height * CGFloat(image.height)).integral) else { throw ImageProcessingError.invalidCrop }
         let degrees = Double(page.rotation) + page.deskewAngle
         let radians = -degrees * .pi / 180
-        let transformed = CIImage(cgImage: cropped).transformed(by: CGAffineTransform(rotationAngle: radians))
-        let context = CIContext(options: [.useSoftwareRenderer: true])
-        guard let rendered = context.createCGImage(transformed, from: transformed.extent.integral) else { throw ImageProcessingError.invalidImage }
+        let rendered: CGImage
+        if abs(degrees) < 0.001 { rendered = cropped }
+        else {
+            let transformed = CIImage(cgImage: cropped).transformed(by: CGAffineTransform(rotationAngle: radians))
+            guard let rotated = Self.imageContext.createCGImage(transformed, from: transformed.extent.integral) else { throw ImageProcessingError.invalidImage }
+            rendered = rotated
+        }
         let bitmap = NSBitmapImageRep(cgImage: rendered)
         guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { throw ImageProcessingError.invalidImage }
         return data
