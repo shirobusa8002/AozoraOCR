@@ -44,4 +44,23 @@ struct ParagraphIntegrationTests {
         #expect(model.project.pages[3].reviewReasons.contains("paragraph"))
         #expect(try ProjectStore(url: url).load(BookProject.self).pages[0].result?.blocks[0].text == "　本文")
     }
+    @Test func manualReapplyKeepsExistingParagraphReview() async throws {
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/input.png"), order: 0)
+        page.status = .completed
+        page.result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "続き")], continuesFromPreviousPage: true)
+        page.reviewReasons = ["paragraph"]; page.needsReview = true; page.rawResponse = "元の応答"
+        let url = try package([page]); defer { try? FileManager.default.removeItem(at: url) }
+        let model = ProjectViewModel(reconstruct: { page in
+            ParagraphReconstruction(result: page.result!, changed: false, needsReview: false, diagnostics: [])
+        })
+        model.open(url); model.reconstructExisting(selectedOnly: true)
+        while model.isReconstructing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.project.pages[0].reviewReasons.contains("paragraph"))
+        #expect(model.project.pages[0].needsReview)
+        #expect(model.project.pages[0].rawResponse == "元の応答")
+        let saved = try ProjectStore(url: url).load(BookProject.self)
+        #expect(saved.pages[0].needsReview)
+        #expect(saved.pages[0].reviewReasons.contains("paragraph"))
+    }
+
 }
