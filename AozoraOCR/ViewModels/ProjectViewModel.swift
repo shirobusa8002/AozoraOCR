@@ -19,6 +19,7 @@ final class ProjectViewModel: ObservableObject {
     private var accessURLs: [URL] = []
     private var saveTask: Task<Void, Never>?
     private var onlyPageID: UUID?
+    @Published private(set) var pauseRequested = false
     private let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
     init(recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
         self.recognize = recognize
@@ -123,15 +124,17 @@ final class ProjectViewModel: ObservableObject {
         guard !isRunning else { return }
         if store == nil { saveAs(); guard store != nil else { return } }
         onlyPageID = id
+        pauseRequested = false
         isRunning = true
         activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "OCR処理中")
         task = Task { await runQueue() }
     }
-    func pause() { task?.cancel() }
+    func pause() { pauseRequested = true }
+    func cancel() { task?.cancel() }
     private func endActivity() { if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil } }
     private func runQueue() async {
-        defer { for i in project.pages.indices where project.pages[i].status == .processing { project.pages[i].status = .pending }; isRunning = false; endActivity(); saveNow() }
-        while !Task.isCancelled, let index = project.pages.firstIndex(where: { $0.status == .pending && (!$0.isProofread || $0.id == onlyPageID) && (onlyPageID == nil || $0.id == onlyPageID) }) {
+        defer { for i in project.pages.indices where project.pages[i].status == .processing { project.pages[i].status = .pending }; isRunning = false; pauseRequested = false; endActivity(); saveNow() }
+        while !Task.isCancelled, !pauseRequested, let index = project.pages.firstIndex(where: { $0.status == .pending && (!$0.isProofread || $0.id == onlyPageID) && (onlyPageID == nil || $0.id == onlyPageID) }) {
             let id = project.pages[index].id
             project.pages[index].status = .processing; if !saveNow() { project.pages[index].status = .pending; break }
             let start = Date()

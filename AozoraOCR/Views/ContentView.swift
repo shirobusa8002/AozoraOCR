@@ -30,7 +30,8 @@ struct ContentView: View {
             ToolbarItemGroup {
                 Button("画像を追加", systemImage: "plus") { model.addImages() }.help("JPEGまたはフォルダを追加")
                 Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isRunning || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
-                Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning).help("処理中のページを中断して一時停止")
+                Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning || model.pauseRequested).help("現在のページを終えて一時停止")
+                Button("キャンセル", systemImage: "stop.fill") { model.cancel() }.disabled(!model.isRunning).help("現在のページを中断し未処理に戻す")
                 Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
                 Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.help("書籍全体を検索・置換")
                 Button("設定", systemImage: "gear") { showSettings = true }.help("書籍とOCRの設定")
