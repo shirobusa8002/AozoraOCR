@@ -1,0 +1,52 @@
+name: AozoraOCR
+options:
+  bundleIdPrefix: jp.aozoraocr
+  deploymentTarget:
+    macOS: '15.0'
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    MACOSX_DEPLOYMENT_TARGET: '15.0'
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_STYLE: Automatic
+targets:
+  AozoraOCR:
+    type: application
+    platform: macOS
+    sources: [AozoraOCR]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: jp.aozoraocr.app
+        PRODUCT_NAME: AozoraOCR
+        INFOPLIST_KEY_CFBundleDisplayName: AozoraOCR
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        ENABLE_APP_SANDBOX: NO
+    dependencies:
+      - sdk: libsqlite3.tbd
+  AozoraOCRTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [AozoraOCRTests]
+    dependencies:
+      - target: AozoraOCR
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: jp.aozoraocr.tests
+  AozoraOCRUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [AozoraOCRUITests]
+    dependencies:
+      - target: AozoraOCR
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: jp.aozoraocr.uitests
+schemes:
+  AozoraOCR:
+    build:
+      targets:
+        AozoraOCR: all
+        AozoraOCRTests: [test]
+        AozoraOCRUITests: [test]
+    test:
+      targets: [AozoraOCRTests, AozoraOCRUITests]
