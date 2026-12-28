@@ -26,7 +26,10 @@ struct LMStudioClient: Sendable {
         return base.appending(path: path)
     }
     private func request(_ request: URLRequest) async throws -> Data {
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        let configuration = URLSessionConfiguration.ephemeral
+        // Never send page images through a system-configured proxy.
+        configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0]
+        let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
             let (data, response) = try await session.data(for: request)
