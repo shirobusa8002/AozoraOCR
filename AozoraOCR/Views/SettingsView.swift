@@ -32,6 +32,11 @@ struct SearchView: View {
         VStack(alignment: .leading) {
             TextField("検索", text: $query); TextField("置換", text: $replacement)
             Text("\(matches) 件")
+            if !query.isEmpty {
+                List(model.project.pages.filter { $0.result?.blocks.contains(where: { $0.text.contains(query) }) == true }) { page in
+                    Button(page.sourceURL.lastPathComponent) { model.filter = .all; model.selectedID = page.id; dismiss() }
+                }.frame(height: 150)
+            }
             HStack {
                 Button("すべて置換") {
                     for i in model.project.pages.indices {

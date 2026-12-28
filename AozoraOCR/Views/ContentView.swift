@@ -141,17 +141,22 @@ struct ContentView: View {
     }
     @ViewBuilder private var resultPane: some View {
         if let index = model.selectedIndex {
+            let pageID = model.project.pages[index].id
             VStack(alignment: .leading) {
                 Picker("表示", selection: $preview) { Text("本文").tag(0); Text("青空文庫").tag(1); Text("Markdown").tag(2) }.pickerStyle(.segmented)
                 if preview == 0 {
                     if let result = model.project.pages[index].result {
                         ScrollView {
-                            ForEach(result.blocks.indices, id: \.self) { block in
+                            ForEach(result.blocks) { block in
                                 VStack(alignment: .leading) {
-                                    Text(result.blocks[block].type.rawValue).font(.caption).foregroundStyle(.secondary)
-                                    TextEditor(text: Binding(get: { model.project.pages[index].result?.blocks[block].text ?? "" }, set: { model.project.pages[index].result?.blocks[block].text = $0 }))
-                                        .frame(minHeight: 100)
-                                        .onChange(of: model.project.pages[index].result?.blocks[block].text) { _, _ in model.project.pages[index].isProofread = true }
+                                    Text(block.type == .heading ? "大見出し" : block.type == .subheading ? "中見出し" : block.type == .dialogue ? "会話" : "本文").font(.caption).foregroundStyle(.secondary)
+                                    TextEditor(text: Binding(get: {
+                                        model.project.pages.first(where: { $0.id == pageID })?.result?.blocks.first(where: { $0.id == block.id })?.text ?? ""
+                                    }, set: { value in
+                                        guard let p = model.project.pages.firstIndex(where: { $0.id == pageID }), let b = model.project.pages[p].result?.blocks.firstIndex(where: { $0.id == block.id }) else { return }
+                                        model.project.pages[p].result?.blocks[b].text = value; model.project.pages[p].isProofread = true
+                                    })).frame(minHeight: 100)
+                                    if block.text.contains("《") || block.text.contains("判読") { Text("ルビ・判読箇所: " + block.text).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                                 }
                             }
                         }.disabled(model.isRunning)
@@ -171,7 +176,7 @@ struct ContentView: View {
                         HStack {
                             Text(candidate).lineLimit(1)
                             Spacer()
-                            Text(model.project.pages[index].restoredTexts.contains(candidate) ? "復元" : model.project.pages[index].excludedTexts.contains(candidate) ? "除外" : "保留").font(.caption)
+                            Text(model.project.pages[index].restoredTexts.contains(candidate) ? "復元" : model.project.pages[index].excludedTexts.contains(candidate) ? "除外" : model.project.pages[index].heldTexts.contains(candidate) ? "保留" : "自動除外").font(.caption)
                             Menu("変更") {
                                 ForEach(["保留", "除外", "復元"], id: \.self) { choice in Button(choice) { model.classifyCandidate(candidate, as: choice) } }
                             }
@@ -191,6 +196,11 @@ struct ContentView: View {
         guard panel.runModal() == .OK, let directory = panel.url else { return }
         do {
             let name = (model.project.title.isEmpty ? "output" : model.project.title).replacingOccurrences(of: "/", with: "_")
+            let targets = [directory.appendingPathComponent(name + ".txt"), directory.appendingPathComponent(name + ".md")]
+            if targets.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+                let alert = NSAlert(); alert.messageText = "既存の書き出しファイルを上書きしますか？"; alert.informativeText = "同名のTXTまたはMarkdownが既に存在します。"; alert.addButton(withTitle: "上書き"); alert.addButton(withTitle: "キャンセル")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
             try TextExporter.render(project: model.project, format: .aozora).write(to: directory.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
             try TextExporter.render(project: model.project, format: .markdown).write(to: directory.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8)
         } catch { model.error = error.localizedDescription }
