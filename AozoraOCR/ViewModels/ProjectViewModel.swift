@@ -100,9 +100,11 @@ final class ProjectViewModel: ObservableObject {
     }
     func importURLs(_ urls: [URL]) {
         guard !isRunning else { error = "処理を一時停止してから画像を追加してください。"; return }
+        let projectID = project.id
         Task {
             do {
                 var added = try await Task.detached { try ImageProcessor().importPages(urls: urls) }.value
+                guard project.id == projectID else { return }
                 for i in added.indices { added[i].order = project.pages.count + i; if added[i].needsReview && !added[i].reviewReasons.contains("image") { added[i].reviewReasons.append("image") } }
                 project.pages.append(contentsOf: added)
                 if selectedID == nil { selectedID = added.first?.id }
