@@ -106,7 +106,7 @@ struct ContentView: View {
                                             .position(x: x + w * region.rect.midX, y: y + h * region.rect.midY)
                                     }
                                 }.allowsHitTesting(false)
-                            }.rotationEffect(.degrees(Double(page.rotation)))
+                            }.rotationEffect(.degrees(Double(page.rotation) + page.deskewAngle))
                                 .frame(width: max(100, geometry.size.width * zoom), height: max(100, geometry.size.height * zoom))
                         } else { ContentUnavailableView("画像を開けません", systemImage: "photo.badge.exclamationmark", description: Text("設定から画像フォルダを再指定してください。")) }
                     }
@@ -116,6 +116,7 @@ struct ContentView: View {
                     Button("＋") { zoom = min(4, zoom + 0.25) }; Button("フィット") { zoom = 1 }
                     Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
                 }.disabled(model.isRunning)
+                HStack { Text("傾き \(page.deskewAngle, specifier: "%.1f")°"); Slider(value: $model.project.pages[index].deskewAngle, in: -10...10, step: 0.1); Button("リセット") { model.project.pages[index].deskewAngle = 0 } }.disabled(model.isRunning)
                 HStack {
                     Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single || page.result != nil)
                     Button("見開きを結合") { model.mergeSelected() }.disabled(page.side == .single || page.result != nil)
