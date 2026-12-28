@@ -12,10 +12,10 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             HSplitView {
-                pageList.frame(minWidth: 190, idealWidth: 230)
-                imagePane.frame(minWidth: 280, idealWidth: 450)
-                resultPane.frame(minWidth: 300, idealWidth: 420)
-            }
+                pageList.frame(minWidth: 190, idealWidth: 230, maxHeight: .infinity)
+                imagePane.frame(minWidth: 280, idealWidth: 450, maxHeight: .infinity)
+                resultPane.frame(minWidth: 300, idealWidth: 420, maxHeight: .infinity)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
                 Text("Muse Glimmer: \(model.connection)")
@@ -138,7 +138,15 @@ struct ContentView: View {
                     }
                 }.disabled(model.isRunning)
             }.padding(8)
-        } else { ContentUnavailableView("ページを選択", systemImage: "photo") }
+        } else {
+            ContentUnavailableView {
+                Label("画像を追加して始める", systemImage: "photo.on.rectangle")
+            } description: {
+                Text("JPEG画像やフォルダをここにドラッグ＆ドロップできます。")
+            } actions: {
+                Button("画像・フォルダを選択…") { model.addImages() }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
     @ViewBuilder private var resultPane: some View {
         if let index = model.selectedIndex {
@@ -194,7 +202,7 @@ struct ContentView: View {
                     Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].reviewConfirmed = true }
                 }.disabled(model.isRunning)
             }.padding(8)
-        } else { ContentUnavailableView("OCR結果", systemImage: "text.page") }
+        } else { ContentUnavailableView("OCR結果", systemImage: "text.page", description: Text("画像を追加してページを選択してください。")) .frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
     private func export() {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.prompt = "書き出し"

@@ -11,6 +11,7 @@ struct AozoraOCRApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.flush() }
                 .task { model.checkConnection() }
         }
+        .defaultSize(width: 1200, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("新規プロジェクト") { model.newProject() }.keyboardShortcut("n")
