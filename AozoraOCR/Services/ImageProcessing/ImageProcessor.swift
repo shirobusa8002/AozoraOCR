@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import ImageIO
+import CoreImage
 import UniformTypeIdentifiers
 
 enum ImageProcessingError: LocalizedError {
@@ -56,7 +57,12 @@ struct ImageProcessor: Sendable {
         guard let source = CGImageSourceCreateWithURL(page.sourceURL as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: max(1, settings.maxImageDimension)] as CFDictionary) else { throw ImageProcessingError.invalidImage }
         let c = page.crop.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !c.isNull, c.width > 0, c.height > 0, let cropped = image.cropping(to: CGRect(x: c.minX * CGFloat(image.width), y: c.minY * CGFloat(image.height), width: c.width * CGFloat(image.width), height: c.height * CGFloat(image.height)).integral) else { throw ImageProcessingError.invalidCrop }
-        let bitmap = NSBitmapImageRep(cgImage: cropped)
+        let degrees = Double(page.rotation) + page.deskewAngle
+        let radians = -degrees * .pi / 180
+        let transformed = CIImage(cgImage: cropped).transformed(by: CGAffineTransform(rotationAngle: radians))
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        guard let rendered = context.createCGImage(transformed, from: transformed.extent.integral) else { throw ImageProcessingError.invalidImage }
+        let bitmap = NSBitmapImageRep(cgImage: rendered)
         guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { throw ImageProcessingError.invalidImage }
         return data
     }
