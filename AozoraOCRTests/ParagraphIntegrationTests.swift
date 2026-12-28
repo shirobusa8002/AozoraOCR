@@ -9,7 +9,7 @@ struct ParagraphIntegrationTests {
         try ProjectStore(url: url, create: true).save(BookProject(pages: pages))
         return url
     }
-    private static func mark(_ page: OCRPage) throws -> ParagraphReconstruction {
+    nonisolated private static func mark(_ page: OCRPage) throws -> ParagraphReconstruction {
         var result = page.result!
         result.blocks[0].text = "　" + result.blocks[0].text
         return ParagraphReconstruction(result: result, changed: true, needsReview: true, diagnostics: [])
