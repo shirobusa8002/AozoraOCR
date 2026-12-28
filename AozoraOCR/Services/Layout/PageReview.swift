@@ -16,7 +16,14 @@ struct PageReview {
                     guard other != index, pages[other].result?.runningHeaders.contains(header) == true else { return false }
                     return candidates.contains { candidate in
                         pages[other].layoutRegions.contains { region in
-                            region.kind == "topCandidate" && abs(region.rect.midX - candidate.rect.midX) < 0.12 && abs(region.rect.midY - candidate.rect.midY) < 0.05
+                            let currentCrop = pages[index].crop
+                            let otherCrop = pages[other].crop
+                            guard currentCrop.width > 0, currentCrop.height > 0, otherCrop.width > 0, otherCrop.height > 0 else { return false }
+                            let currentX = (candidate.rect.midX - currentCrop.minX) / currentCrop.width
+                            let currentY = (candidate.rect.midY - currentCrop.minY) / currentCrop.height
+                            let otherX = (region.rect.midX - otherCrop.minX) / otherCrop.width
+                            let otherY = (region.rect.midY - otherCrop.minY) / otherCrop.height
+                            return region.kind == "topCandidate" && abs(otherX - currentX) < 0.12 && abs(otherY - currentY) < 0.05
                         }
                     }
                 }

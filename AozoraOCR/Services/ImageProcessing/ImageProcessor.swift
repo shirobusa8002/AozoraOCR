@@ -35,7 +35,7 @@ struct ImageProcessor: Sendable {
                 p.layoutRegions = regions.compactMap { region in
                     let intersection = region.rect.intersection(crop)
                     guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return nil }
-                    return LayoutRegion(rect: CGRect(x: (intersection.minX - crop.minX) / crop.width, y: (intersection.minY - crop.minY) / crop.height, width: intersection.width / crop.width, height: intersection.height / crop.height), kind: region.kind, needsReview: region.needsReview)
+                    return LayoutRegion(rect: intersection, kind: region.kind, needsReview: region.needsReview)
                 }
                 p.deskewAngle = detectedSkew
                 return p
