@@ -27,12 +27,28 @@ struct ImageProcessor: Sendable {
                 p.fileSize = values?.fileSize.map(Int64.init); p.modificationDate = values?.contentModificationDate
                 return p
             }
-            // A wide image may be an illustration. Keep it intact until reviewed.
-            if Double(width) / Double(height) > 1.25 {
-                pages.append(page(.single, CGRect(x: 0, y: 0, width: 1, height: 1), review: true))
-            } else { pages.append(page(.single, CGRect(x: 0, y: 0, width: 1, height: 1))) }
+            // Split only when a clear central gutter separates ink on both sides.
+            if Double(width) / Double(height) > 1.25, let split = Self.detectGutter(source) {
+                pages.append(page(.right, CGRect(x: split, y: 0, width: 1 - split, height: 1)))
+                pages.append(page(.left, CGRect(x: 0, y: 0, width: split, height: 1)))
+            } else { pages.append(page(.single, CGRect(x: 0, y: 0, width: 1, height: 1), review: Double(width) / Double(height) > 1.25)) }
         }
         return pages
+    }
+    private static func detectGutter(_ source: CGImageSource) -> CGFloat? {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 400] as CFDictionary) else { return nil }
+        let w = image.width, h = image.height
+        guard w > 20, h > 20 else { return nil }
+        var pixels = [UInt8](repeating: 255, count: w * h)
+        guard let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let ink = (0..<w).map { x in (0..<h).reduce(0) { $0 + (pixels[$1 * w + x] < 180 ? 1 : 0) } }
+        let left = ink[(w / 8)..<(w * 3 / 8)].reduce(0, +)
+        let right = ink[(w * 5 / 8)..<(w * 7 / 8)].reduce(0, +)
+        guard left > h, right > h else { return nil }
+        let candidates = (w * 43 / 100)..<(w * 57 / 100)
+        guard let x = candidates.min(by: { ink[$0] < ink[$1] }), ink[x] < h / 40 else { return nil }
+        return CGFloat(x) / CGFloat(w)
     }
     func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
         let accessed = page.sourceURL.startAccessingSecurityScopedResource()
