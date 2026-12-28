@@ -28,10 +28,13 @@ struct PageReview {
                 if previous != value - 1 && next != value + 1 { held.append(number) }
             } else if let number = result.pageNumber { held.append(number) }
             pages[index].heldTexts = held
-            if !held.isEmpty { pages[index].needsReview = true }
+            pages[index].reviewReasons.removeAll { $0 == "furniture" || $0 == "boundary" }
+            if !held.isEmpty { pages[index].reviewReasons.append("furniture") }
             if index > 0, let previous = pages[index - 1].result, previous.continuesToNextPage != result.continuesFromPreviousPage {
-                pages[index - 1].needsReview = true; pages[index].needsReview = true
+                pages[index].reviewReasons.append("boundary")
             }
+            if !result.uncertainTexts.isEmpty && !pages[index].reviewReasons.contains("model") { pages[index].reviewReasons.append("model") }
+            pages[index].needsReview = !pages[index].reviewConfirmed && !pages[index].reviewReasons.isEmpty
         }
     }
 }

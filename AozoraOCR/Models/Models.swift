@@ -51,6 +51,8 @@ struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     var rawResponse: String? = nil
     var needsReview: Bool = false
     var isProofread: Bool = false
+    var reviewConfirmed: Bool = false
+    var reviewReasons: [String] = []
     var errorMessage: String? = nil
     var bookmark: Data? = nil
     var fileSize: Int64? = nil
