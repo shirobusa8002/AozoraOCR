@@ -21,6 +21,20 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: AozoraOCR
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         ENABLE_APP_SANDBOX: NO
+    info:
+      path: AozoraOCR/App/Info.plist
+      properties:
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: AozoraOCR Project
+            LSItemContentTypes: [jp.aozoraocr.project]
+            CFBundleTypeRole: Editor
+            LSTypeIsPackage: true
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: jp.aozoraocr.project
+            UTTypeDescription: AozoraOCR Project
+            UTTypeConformsTo: [com.apple.package]
+            UTTypeTagSpecification:
+              public.filename-extension: [aozoraocr]
     dependencies:
       - sdk: libsqlite3.tbd
   AozoraOCRTests:
