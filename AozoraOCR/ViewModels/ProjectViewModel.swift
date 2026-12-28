@@ -116,7 +116,7 @@ final class ProjectViewModel: ObservableObject {
     func pause() { task?.cancel() }
     private func endActivity() { if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil } }
     private func runQueue() async {
-        defer { isRunning = false; endActivity(); saveNow() }
+        defer { for i in project.pages.indices where project.pages[i].status == .processing { project.pages[i].status = .pending }; isRunning = false; endActivity(); saveNow() }
         while !Task.isCancelled, let index = project.pages.firstIndex(where: { $0.status == .pending && !$0.isProofread && (onlyPageID == nil || $0.id == onlyPageID) }) {
             let id = project.pages[index].id
             project.pages[index].status = .processing; if !saveNow() { project.pages[index].status = .pending; break }

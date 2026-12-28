@@ -80,7 +80,24 @@ struct ContentView: View {
                 GeometryReader { geometry in
                     ScrollView([.horizontal, .vertical]) {
                         if let image = NSImage(contentsOf: page.sourceURL) {
-                            Image(nsImage: image).resizable().scaledToFit().rotationEffect(.degrees(Double(page.rotation)))
+                            ZStack {
+                                Image(nsImage: image).resizable().scaledToFit()
+                                GeometryReader { overlay in
+                                    let scale = min(overlay.size.width / image.size.width, overlay.size.height / image.size.height)
+                                    let w = image.size.width * scale
+                                    let h = image.size.height * scale
+                                    let x = (overlay.size.width - w) / 2
+                                    let y = (overlay.size.height - h) / 2
+                                    Rectangle().stroke(.green, lineWidth: 2)
+                                        .frame(width: w * page.crop.width, height: h * page.crop.height)
+                                        .position(x: x + w * page.crop.midX, y: y + h * page.crop.midY)
+                                    ForEach(Array(page.layoutRegions.enumerated()), id: \.offset) { _, region in
+                                        Rectangle().fill(region.needsReview ? .orange.opacity(0.3) : .blue.opacity(0.18))
+                                            .frame(width: w * region.rect.width, height: h * region.rect.height)
+                                            .position(x: x + w * region.rect.midX, y: y + h * region.rect.midY)
+                                    }
+                                }.allowsHitTesting(false)
+                            }.rotationEffect(.degrees(Double(page.rotation)))
                                 .frame(width: max(100, geometry.size.width * zoom), height: max(100, geometry.size.height * zoom))
                         } else { ContentUnavailableView("画像を開けません", systemImage: "photo.badge.exclamationmark", description: Text("設定から画像フォルダを再指定してください。")) }
                     }
@@ -90,7 +107,12 @@ struct ContentView: View {
                     Button("＋") { zoom = min(4, zoom + 0.25) }; Button("フィット") { zoom = 1 }
                     Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
                 }.disabled(model.isRunning)
-                DisclosureGroup("OCR対象範囲（0〜1）") {
+                HStack {
+                    Button("単ページ") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
+                    Button("右ページ") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
+                    Button("左ページ") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
+                }.disabled(model.isRunning)
+                DisclosureGroup("OCR対象範囲（緑枠、0〜1）") {
                     HStack {
                         Text("左"); Slider(value: $model.project.pages[index].crop.origin.x, in: 0...0.95)
                         Text("上"); Slider(value: $model.project.pages[index].crop.origin.y, in: 0...0.95)
@@ -131,7 +153,8 @@ struct ContentView: View {
                         Text("除外候補: " + ([result.pageNumber].compactMap { $0 } + result.runningHeaders).joined(separator: " / ")).font(.caption)
                         Button("除外候補を本文に復元") {
                             let text = ([result.pageNumber].compactMap { $0 } + result.runningHeaders).joined(separator: "\n")
-                            model.project.pages[index].result?.blocks.insert(TextBlock(type: .paragraph, text: text), at: 0)
+                            model.project.pages[index].restoredTexts.append(text)
+                            model.project.pages[index].heldTexts = []
                             model.project.pages[index].result?.pageNumber = nil; model.project.pages[index].result?.runningHeaders = []
                         }.disabled(model.isRunning)
                     }
