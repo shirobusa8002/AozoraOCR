@@ -147,8 +147,8 @@ struct ParagraphReconstructor: Sendable {
         for (index, token) in tokens.enumerated() {
             visible += token.visible
             if let character = token.character {
-                if character == "「" || character == "『" { quoteDepth += 1 }
-                if character == "」" || character == "』" { quoteDepth = max(0, quoteDepth - 1) }
+                if character == "「" || character == "『" || character == "（" || character == "(" { quoteDepth += 1 }
+                if character == "」" || character == "』" || character == "）" || character == ")" { quoteDepth = max(0, quoteDepth - 1) }
             }
             let terminal = quoteDepth == 0 && (token.character.map { "。！？!?」』".contains($0) } ?? false)
             result.append(Boundary(position: index + 1, visible: visible, terminal: terminal))
