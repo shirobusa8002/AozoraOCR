@@ -23,20 +23,28 @@ struct ImageProcessor: Sendable {
         for url in files {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { throw ImageProcessingError.invalidImage }
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let orientation = (properties[kCGImagePropertyOrientation] as? Int) ?? 1
+            let orientedWidth = (5...8).contains(orientation) ? height : width
+            let orientedHeight = (5...8).contains(orientation) ? width : height
+            let regions = Self.topRegions(source)
             let detectedSkew = (try? SkewEstimator.estimate(url: url)) ?? 0
             func page(_ side: PageSide, _ crop: CGRect, review: Bool = false) -> OCRPage {
                 var p = OCRPage(sourceURL: url, order: pages.count, side: side, crop: crop)
                 p.needsReview = review; if review { p.reviewReasons.append("image") }; p.bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                 p.fileSize = values?.fileSize.map(Int64.init); p.modificationDate = values?.contentModificationDate
-                p.layoutRegions = Self.topRegions(source)
+                p.layoutRegions = regions.compactMap { region in
+                    let intersection = region.rect.intersection(crop)
+                    guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return nil }
+                    return LayoutRegion(rect: CGRect(x: (intersection.minX - crop.minX) / crop.width, y: (intersection.minY - crop.minY) / crop.height, width: intersection.width / crop.width, height: intersection.height / crop.height), kind: region.kind, needsReview: region.needsReview)
+                }
                 p.deskewAngle = detectedSkew
                 return p
             }
             // Split only when a clear central gutter separates ink on both sides.
-            if Double(width) / Double(height) > 1.25, let split = Self.detectGutter(source) {
+            if Double(orientedWidth) / Double(orientedHeight) > 1.25, let split = Self.detectGutter(source) {
                 pages.append(page(.right, CGRect(x: split, y: 0, width: 1 - split, height: 1)))
                 pages.append(page(.left, CGRect(x: 0, y: 0, width: split, height: 1)))
-            } else { pages.append(page(.single, CGRect(x: 0, y: 0, width: 1, height: 1), review: Double(width) / Double(height) > 1.25)) }
+            } else { pages.append(page(.single, CGRect(x: 0, y: 0, width: 1, height: 1), review: Double(orientedWidth) / Double(orientedHeight) > 1.25)) }
         }
         return pages
     }
@@ -70,7 +78,7 @@ struct ImageProcessor: Sendable {
             }
         }
         if inkCount > h, minX < maxX, minY < maxY {
-            regions.append(LayoutRegion(rect: CGRect(x: CGFloat(minX) / CGFloat(w), y: CGFloat(minY) / CGFloat(h), width: CGFloat(maxX - minX + 1) / CGFloat(w), height: CGFloat(maxY - minY + 1) / CGFloat(h)), kind: "bodyCandidate", needsReview: true))
+            regions.append(LayoutRegion(rect: CGRect(x: CGFloat(minX) / CGFloat(w), y: CGFloat(minY) / CGFloat(h), width: CGFloat(maxX - minX + 1) / CGFloat(w), height: CGFloat(maxY - minY + 1) / CGFloat(h)), kind: "bodyCandidate", needsReview: false))
         }
         return regions
     }
