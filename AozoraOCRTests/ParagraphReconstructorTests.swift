@@ -1,0 +1,69 @@
+import Foundation
+import CoreGraphics
+import ImageIO
+import Testing
+@testable import AozoraOCR
+
+struct ParagraphReconstructorTests {
+    /// A synthetic six-column grid. The dark marks are layout evidence, not OCR text.
+    private func fixture() throws -> URL {
+        let width = 640, height = 800
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        for column in 0..<6 {
+            let top = 40 + ([0, 1, 3, 5].contains(column) ? 24 : 0)
+            for row in 0..<12 { context.fill(CGRect(x: 500 - column * 55, y: height - top - row * 24 - 18, width: 18, height: 18)) }
+        }
+        let image = try #require(context.makeImage())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+    private func page(_ url: URL, blocks: [TextBlock]) -> OCRPage {
+        var page = OCRPage(sourceURL: url, order: 0)
+        page.result = OCRResult(pageType: .body, blocks: blocks)
+        return page
+    }
+    @Test func preservesRubyAnnotationsAndInlineQuotes() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let first = "｜文《ぶん》" + String(repeating: "文", count: 10) + "。［＃「文」に傍点］"
+        let inline = "文文文「文」" + String(repeating: "文", count: 5) + "。"
+        let line = String(repeating: "文", count: 11) + "。"
+        let input = first + inline + line + line + line + line
+        var page = page(url, blocks: [TextBlock(type: .paragraph, text: input)])
+        let output = try ParagraphReconstructor.reconstruct(page: page)
+        #expect(output.result.blocks.count == 4)
+        #expect(output.result.blocks[0].text.hasSuffix("。［＃「文」に傍点］"))
+        #expect(output.result.blocks[1].text.contains("文文文「文」文"))
+        #expect(output.result.blocks.map(\.text).joined().replacingOccurrences(of: "　", with: "") == input)
+        page.result = output.result
+        let again = try ParagraphReconstructor.reconstruct(page: page)
+        #expect(!again.changed)
+        #expect(again.result == output.result)
+    }
+    @Test func dialogueContinuationIsNeverIndented() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let text = String(repeating: "文", count: 11) + "。"
+        let input = page(url, blocks: [TextBlock(type: .dialogue, text: String(repeating: text, count: 6))])
+        let output = try ParagraphReconstructor.reconstruct(page: input)
+        #expect(output.result.blocks.allSatisfy { $0.type == .dialogue && !$0.text.hasPrefix("　") })
+        #expect(output.result.blocks.map(\.text).joined() == input.result?.blocks.first?.text)
+    }
+    @Test func onlyOneLeadingAsciiSpaceIsNormalized() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let line = String(repeating: "文", count: 11) + "。"
+        let single = try ParagraphReconstructor.reconstruct(page: page(url, blocks: [TextBlock(type: .paragraph, text: " " + String(repeating: line, count: 6))]))
+        #expect(single.result.blocks.first?.text.hasPrefix("　") == true)
+        let multiple = try ParagraphReconstructor.reconstruct(page: page(url, blocks: [TextBlock(type: .paragraph, text: "  " + String(repeating: line, count: 6))]))
+        #expect(multiple.result.blocks.first?.text.hasPrefix("  ") == true)
+    }
+    @Test func headingIsReturnedUnchangedWithoutImageAccess() throws {
+        let original = page(URL(fileURLWithPath: "/nonexistent"), blocks: [TextBlock(type: .heading, text: "章の見出し")])
+        let output = try ParagraphReconstructor.reconstruct(page: original)
+        #expect(output.result == original.result)
+        #expect(!output.changed)
+    }
+}
