@@ -10,9 +10,14 @@ struct PageReview {
         for index in pages.indices {
             guard let result = pages[index].result else { continue }
             let ambiguous = result.runningHeaders.filter { counts[$0, default: 0] < 2 }
-            if !ambiguous.isEmpty { pages[index].needsReview = true }
-            // Retain uncertain candidates in the exported body until reviewed.
-            for header in ambiguous where !pages[index].restoredTexts.contains(header) { pages[index].restoredTexts.append(header) }
+            var held = ambiguous
+            if let number = result.pageNumber, let value = Int(number) {
+                let previous = index > 0 ? pages[index - 1].result?.pageNumber.flatMap(Int.init) : nil
+                let next = index + 1 < pages.count ? pages[index + 1].result?.pageNumber.flatMap(Int.init) : nil
+                if previous != value - 1 && next != value + 1 { held.append(number) }
+            } else if let number = result.pageNumber { held.append(number) }
+            pages[index].heldTexts = held
+            if !held.isEmpty { pages[index].needsReview = true }
             if index > 0, let previous = pages[index - 1].result, previous.continuesToNextPage != result.continuesFromPreviousPage {
                 pages[index - 1].needsReview = true; pages[index].needsReview = true
             }

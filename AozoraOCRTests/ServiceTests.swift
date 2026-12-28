@@ -18,7 +18,7 @@ struct ServiceTests {
         var pages = [page]
         PageReview.assess(&pages)
         #expect(pages[0].needsReview)
-        #expect(pages[0].restoredTexts == ["章題"])
+        #expect(pages[0].heldTexts == ["章題"])
     }
     @Test func nonlocalEndpointRejected() async {
         var settings = OCRSettings(); settings.endpoint = "http://example.com"

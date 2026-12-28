@@ -58,6 +58,7 @@ struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     var deskewAngle: Double = 0
     var layoutRegions: [LayoutRegion] = []
     var restoredTexts: [String] = []
+    var heldTexts: [String] = []
     var excludedTexts: [String] = []
 }
 struct BookProject: Codable, Identifiable, Equatable, Sendable {

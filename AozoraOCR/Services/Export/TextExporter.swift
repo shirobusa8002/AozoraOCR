@@ -10,7 +10,7 @@ struct TextExporter {
         var previousPage: OCRPage?
         for page in project.pages.sorted(by: { $0.order < $1.order }) where page.status != .excluded {
             guard let result = page.result else { previous = nil; previousPage = nil; continue }
-            for restored in page.restoredTexts { output.append(restored) }
+            for restored in page.heldTexts + page.restoredTexts { output.append(restored) }
             for (index, block) in result.blocks.enumerated() {
                 let text = format == .markdown ? markdownRuby(block.text) : block.text
                 let formatted: String
@@ -21,7 +21,9 @@ struct TextExporter {
                 case (.markdown, .subheading): formatted = "### \(text)"
                 default: formatted = text
                 }
-                let join = index == 0 && previous?.continuesToNextPage == true && result.continuesFromPreviousPage && previousPage != nil && block.type != .heading && block.type != .subheading && !text.hasPrefix("　") && !output.isEmpty
+                let previousBlock = previous?.blocks.last
+                let endsSentence = previousBlock?.text.last.map { "。！？!?」』".contains($0) } ?? true
+                let join = index == 0 && previous?.continuesToNextPage == true && result.continuesFromPreviousPage && previousPage != nil && previousBlock?.type != .heading && previousBlock?.type != .subheading && !endsSentence && page.heldTexts.isEmpty && page.restoredTexts.isEmpty && block.type != .heading && block.type != .subheading && !text.hasPrefix("　") && !output.isEmpty
                 if join { output[output.count - 1] += formatted } else { output.append(formatted) }
             }
             previous = result; previousPage = page
