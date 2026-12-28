@@ -23,12 +23,13 @@ struct ImageProcessor: Sendable {
         for url in files {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any], let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { throw ImageProcessingError.invalidImage }
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let detectedSkew = (try? SkewEstimator.estimate(url: url)) ?? 0
             func page(_ side: PageSide, _ crop: CGRect, review: Bool = false) -> OCRPage {
                 var p = OCRPage(sourceURL: url, order: pages.count, side: side, crop: crop)
                 p.needsReview = review; if review { p.reviewReasons.append("image") }; p.bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                 p.fileSize = values?.fileSize.map(Int64.init); p.modificationDate = values?.contentModificationDate
                 p.layoutRegions = Self.topRegions(source)
-                p.deskewAngle = (try? SkewEstimator.estimate(url: url)) ?? 0
+                p.deskewAngle = detectedSkew
                 return p
             }
             // Split only when a clear central gutter separates ink on both sides.
