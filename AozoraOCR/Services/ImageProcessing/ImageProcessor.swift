@@ -63,6 +63,15 @@ struct ImageProcessor: Sendable {
                 start = nil
             }
         }
+        var minX = w, maxX = 0, minY = h, maxY = 0, inkCount = 0
+        for y in (h / 4)..<h {
+            for x in 0..<w where pixels[y * w + x] < 180 {
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y); inkCount += 1
+            }
+        }
+        if inkCount > h, minX < maxX, minY < maxY {
+            regions.append(LayoutRegion(rect: CGRect(x: CGFloat(minX) / CGFloat(w), y: CGFloat(minY) / CGFloat(h), width: CGFloat(maxX - minX + 1) / CGFloat(w), height: CGFloat(maxY - minY + 1) / CGFloat(h)), kind: "bodyCandidate", needsReview: true))
+        }
         return regions
     }
     private static func detectGutter(_ source: CGImageSource) -> CGFloat? {
