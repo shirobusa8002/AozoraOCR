@@ -42,7 +42,16 @@ struct ContentView: View {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for provider in providers { _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in model.importURLs([url]) } } } }
+            let collector = DropCollector()
+            let group = DispatchGroup()
+            for provider in providers {
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { collector.add(url) }
+                    group.leave()
+                }
+            }
+            group.notify(queue: .main) { model.importURLs(collector.urls) }
             return !providers.isEmpty
         }
     }
@@ -108,7 +117,7 @@ struct ContentView: View {
                     Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
                 }.disabled(model.isRunning)
                 HStack {
-                    Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single)
+                    Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single || page.result != nil)
                     Button("単ページ") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
                     Button("右ページ") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
                     Button("左ページ") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
@@ -186,4 +195,11 @@ private struct Thumbnail: View {
             Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 36, height: 50)
         } else { Image(systemName: "photo").frame(width: 36, height: 50) }
     }
+}
+
+private final class DropCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [URL] = []
+    func add(_ url: URL) { lock.lock(); defer { lock.unlock() }; values.append(url) }
+    var urls: [URL] { lock.lock(); defer { lock.unlock() }; return values }
 }
