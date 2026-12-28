@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 enum ImageProcessingError: LocalizedError {
     case invalidImage, invalidCrop
-    var errorDescription: String? { switch self { case .invalidImage: "JPEG画像を読み込めません。"; case .invalidCrop: "画像の切り抜き範囲が不正です。" } }
+    var errorDescription: String? { switch self { case .invalidImage: "画像を読み込めません。"; case .invalidCrop: "画像の切り抜き範囲が不正です。" } }
 }
 struct ImageProcessor: Sendable {
     private static let imageContext = CIContext(options: [.useSoftwareRenderer: true])
@@ -15,8 +15,8 @@ struct ImageProcessor: Sendable {
         for url in urls {
             var directory: ObjCBool = false
             if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue {
-                files += (try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)).filter { ["jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
-            } else if ["jpg", "jpeg"].contains(url.pathExtension.lowercased()) { files.append(url) }
+                files += (try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)).filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
+            } else if ["jpg", "jpeg", "png"].contains(url.pathExtension.lowercased()) { files.append(url) }
         }
         files.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         var pages: [OCRPage] = []
