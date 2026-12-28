@@ -19,6 +19,10 @@ final class ProjectViewModel: ObservableObject {
     private var accessURLs: [URL] = []
     private var saveTask: Task<Void, Never>?
     private var onlyPageID: UUID?
+    private let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
+    init(recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
+        self.recognize = recognize
+    }
 
     enum PageFilter: String, CaseIterable, Identifiable {
         case all = "すべて", pending = "未処理", completed = "処理済み", review = "要確認", failed = "エラー"
@@ -124,7 +128,7 @@ final class ProjectViewModel: ObservableObject {
             project.pages[index].status = .processing; if !saveNow() { project.pages[index].status = .pending; break }
             let start = Date()
             do {
-                let response = try await LMStudioClient().recognize(page: project.pages[index], settings: project.settings)
+                let response = try await recognize(project.pages[index], project.settings)
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 project.pages[i].result = response.result; project.pages[i].rawResponse = response.rawResponse
                 project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
@@ -157,6 +161,24 @@ final class ProjectViewModel: ObservableObject {
         left.status = .pending; left.result = nil; left.rawResponse = nil; left.isProofread = false
         project.pages[i] = right; project.pages.insert(left, at: i + 1)
         for n in project.pages.indices { project.pages[n].order = n }
+        scheduleSave()
+    }
+    func mergeSelected() {
+        guard let i = selectedIndex, project.pages[i].side != .single else { return }
+        let other = project.pages.indices.first { $0 != i && project.pages[$0].sourceURL == project.pages[i].sourceURL && project.pages[$0].side != .single }
+        guard let other, project.pages[i].result == nil, project.pages[other].result == nil else { return }
+        project.pages[i].side = .single; project.pages[i].crop = CGRect(x: 0, y: 0, width: 1, height: 1)
+        project.pages.remove(at: other)
+        for n in project.pages.indices { project.pages[n].order = n }
+        scheduleSave()
+    }
+    func adjustSplit(_ value: Double) {
+        guard let i = selectedIndex, project.pages[i].side != .single else { return }
+        let source = project.pages[i].sourceURL
+        for n in project.pages.indices where project.pages[n].sourceURL == source {
+            if project.pages[n].side == .right { project.pages[n].crop.origin.x = value; project.pages[n].crop.size.width = 1 - value }
+            if project.pages[n].side == .left { project.pages[n].crop.origin.x = 0; project.pages[n].crop.size.width = value }
+        }
         scheduleSave()
     }
     func relinkFolder() {

@@ -118,10 +118,14 @@ struct ContentView: View {
                 }.disabled(model.isRunning)
                 HStack {
                     Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single || page.result != nil)
+                    Button("見開きを結合") { model.mergeSelected() }.disabled(page.side == .single || page.result != nil)
                     Button("単ページ") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
                     Button("右ページ") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
                     Button("左ページ") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
                 }.disabled(model.isRunning)
+                if page.side != .single {
+                    HStack { Text("分割位置"); Slider(value: Binding(get: { page.side == .right ? page.crop.minX : page.crop.maxX }, set: { model.adjustSplit($0) }), in: 0.1...0.9) }.disabled(model.isRunning)
+                }
                 DisclosureGroup("OCR対象範囲（緑枠、0〜1）") {
                     HStack {
                         Text("左"); Slider(value: $model.project.pages[index].crop.origin.x, in: 0...0.95)

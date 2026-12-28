@@ -1,5 +1,6 @@
 import XCTest
 
+@MainActor
 final class AozoraOCRUITests: XCTestCase {
     func testWindowShowsCoreActions() {
         let app = XCUIApplication()
