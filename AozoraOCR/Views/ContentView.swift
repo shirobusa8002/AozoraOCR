@@ -12,7 +12,7 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             HSplitView {
-                pageList.frame(minWidth: 190, idealWidth: 230, maxHeight: .infinity)
+                pageList.frame(minWidth: 190, idealWidth: 230, maxWidth: 280, maxHeight: .infinity)
                 imagePane.frame(minWidth: 280, idealWidth: 450, maxHeight: .infinity)
                 resultPane.frame(minWidth: 300, idealWidth: 420, maxHeight: .infinity)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -28,12 +28,12 @@ struct ContentView: View {
         .frame(minWidth: 900, minHeight: 550)
         .toolbar {
             ToolbarItemGroup {
-                Button("画像を追加", systemImage: "plus") { model.addImages() }
-                Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isRunning)
-                Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning)
-                Button("書き出し", systemImage: "square.and.arrow.up") { export() }
-                Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }
-                Button("設定", systemImage: "gear") { showSettings = true }
+                Button("画像を追加", systemImage: "plus") { model.addImages() }.help("JPEGまたはフォルダを追加")
+                Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isRunning || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
+                Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning).help("処理中のページを中断して一時停止")
+                Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
+                Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.help("書籍全体を検索・置換")
+                Button("設定", systemImage: "gear") { showSettings = true }.help("書籍とOCRの設定")
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
@@ -71,8 +71,8 @@ struct ContentView: View {
                 }
             }
             HStack {
-                Button("↑") { model.moveSelected(-1) }; Button("↓") { model.moveSelected(1) }
-                Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }
+                Button("↑") { model.moveSelected(-1) }.disabled(model.selectedIndex == nil).help("選択ページを上へ移動"); Button("↓") { model.moveSelected(1) }.disabled(model.selectedIndex == nil).help("選択ページを下へ移動")
+                Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }.disabled(model.selectedIndex == nil)
                 Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
             }.disabled(model.isRunning)
         }.padding(8)
@@ -117,12 +117,12 @@ struct ContentView: View {
                     Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
                 }.disabled(model.isRunning)
                 HStack { Text("傾き \(page.deskewAngle, specifier: "%.1f")°"); Slider(value: $model.project.pages[index].deskewAngle, in: -10...10, step: 0.1); Button("リセット") { model.project.pages[index].deskewAngle = 0 } }.disabled(model.isRunning)
-                HStack {
+                Menu("ページの分割・結合") {
                     Button("見開きを分割") { model.splitSelected() }.disabled(page.side != .single || page.result != nil)
                     Button("見開きを結合") { model.mergeSelected() }.disabled(page.side == .single || page.result != nil)
-                    Button("単ページ") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
-                    Button("右ページ") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
-                    Button("左ページ") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
+                    Button("単ページとして扱う") { model.project.pages[index].side = .single; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 1, height: 1) }
+                    Button("右ページとして扱う") { model.project.pages[index].side = .right; model.project.pages[index].crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1) }
+                    Button("左ページとして扱う") { model.project.pages[index].side = .left; model.project.pages[index].crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
                 }.disabled(model.isRunning)
                 if page.side != .single {
                     HStack { Text("分割位置"); Slider(value: Binding(get: { page.side == .right ? page.crop.minX : page.crop.maxX }, set: { model.adjustSplit($0) }), in: 0.1...0.9) }.disabled(model.isRunning)
