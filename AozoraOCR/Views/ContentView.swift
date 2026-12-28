@@ -1,0 +1,157 @@
+import AppKit
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @ObservedObject var model: ProjectViewModel
+    @State private var showSettings = false
+    @State private var showSearch = false
+    @State private var zoom = 1.0
+    @State private var preview = 0
+    var body: some View {
+        VStack(spacing: 0) {
+            HSplitView {
+                pageList.frame(minWidth: 190, idealWidth: 230)
+                imagePane.frame(minWidth: 280, idealWidth: 450)
+                resultPane.frame(minWidth: 300, idealWidth: 420)
+            }
+            Divider()
+            HStack {
+                Text("Muse Glimmer: \(model.connection)")
+                Spacer()
+                if let average = model.elapsedPerPage, model.isRunning { Text("残り約 \(Int(average * Double(model.remainingCount) / 60)) 分") }
+                Text("\(model.completedCount) / \(model.project.pages.count) ページ")
+                ProgressView(value: Double(model.completedCount), total: Double(max(1, model.project.pages.count))).frame(width: 140)
+            }.font(.caption).padding(8)
+        }
+        .frame(minWidth: 900, minHeight: 550)
+        .toolbar {
+            ToolbarItemGroup {
+                Button("画像を追加", systemImage: "plus") { model.addImages() }
+                Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isRunning)
+                Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning)
+                Button("書き出し", systemImage: "square.and.arrow.up") { export() }
+                Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }
+                Button("設定", systemImage: "gear") { showSettings = true }
+            }
+        }
+        .sheet(isPresented: $showSettings) { SettingsView(model: model) }
+        .sheet(isPresented: $showSearch) { SearchView(model: model) }
+        .alert("エラー", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for provider in providers { _ = provider.loadObject(ofClass: URL.self) { url, _ in if let url { Task { @MainActor in model.importURLs([url]) } } } }
+            return !providers.isEmpty
+        }
+    }
+    private var pageList: some View {
+        VStack(alignment: .leading) {
+            Text("ページ一覧  \(model.project.pages.count)").font(.headline)
+            Picker("絞り込み", selection: $model.filter) { ForEach(ProjectViewModel.PageFilter.allCases) { Text($0.rawValue).tag($0) } }
+            List(selection: $model.selectedID) {
+                ForEach(model.filteredPages) { page in
+                    HStack {
+                        Thumbnail(url: page.sourceURL)
+                        VStack(alignment: .leading) {
+                            Text(page.sourceURL.lastPathComponent).lineLimit(1)
+                            Text("\(page.side == .right ? "右" : page.side == .left ? "左" : "単")  \(status(page))").font(.caption).foregroundStyle(page.needsReview ? .orange : .secondary)
+                        }
+                    }.tag(page.id)
+                }
+            }
+            HStack {
+                Button("↑") { model.moveSelected(-1) }; Button("↓") { model.moveSelected(1) }
+                Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? .pending : .excluded } }
+                Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
+            }.disabled(model.isRunning)
+        }.padding(8)
+    }
+    private func status(_ page: OCRPage) -> String {
+        if page.needsReview { return "⚠ 要確認" }
+        switch page.status { case .pending: return "未処理"; case .processing: return "処理中"; case .completed: return "完了"; case .failed: return "エラー"; case .excluded: return "除外" }
+    }
+    @ViewBuilder private var imagePane: some View {
+        if let index = model.selectedIndex {
+            let page = model.project.pages[index]
+            VStack {
+                Text(page.sourceURL.lastPathComponent).font(.headline)
+                GeometryReader { geometry in
+                    ScrollView([.horizontal, .vertical]) {
+                        if let image = NSImage(contentsOf: page.sourceURL) {
+                            Image(nsImage: image).resizable().scaledToFit().rotationEffect(.degrees(Double(page.rotation)))
+                                .frame(width: max(100, geometry.size.width * zoom), height: max(100, geometry.size.height * zoom))
+                        } else { ContentUnavailableView("画像を開けません", systemImage: "photo.badge.exclamationmark", description: Text("設定から画像フォルダを再指定してください。")) }
+                    }
+                }
+                HStack {
+                    Button("－") { zoom = max(0.25, zoom - 0.25) }; Text("\(Int(zoom * 100))%")
+                    Button("＋") { zoom = min(4, zoom + 0.25) }; Button("フィット") { zoom = 1 }
+                    Button("回転") { model.project.pages[index].rotation = (page.rotation + 90) % 360 }
+                }.disabled(model.isRunning)
+                DisclosureGroup("OCR対象範囲（0〜1）") {
+                    HStack {
+                        Text("左"); Slider(value: $model.project.pages[index].crop.origin.x, in: 0...0.95)
+                        Text("上"); Slider(value: $model.project.pages[index].crop.origin.y, in: 0...0.95)
+                    }
+                    HStack {
+                        Text("幅"); Slider(value: $model.project.pages[index].crop.size.width, in: 0.05...1)
+                        Text("高"); Slider(value: $model.project.pages[index].crop.size.height, in: 0.05...1)
+                    }
+                }.disabled(model.isRunning)
+            }.padding(8)
+        } else { ContentUnavailableView("ページを選択", systemImage: "photo") }
+    }
+    @ViewBuilder private var resultPane: some View {
+        if let index = model.selectedIndex {
+            VStack(alignment: .leading) {
+                Picker("表示", selection: $preview) { Text("本文").tag(0); Text("青空文庫").tag(1); Text("Markdown").tag(2) }.pickerStyle(.segmented)
+                if preview == 0 {
+                    TextEditor(text: Binding(get: { model.project.pages[index].result?.blocks.map(\.text).joined(separator: "\n\n") ?? "" }, set: { text in
+                        if model.project.pages[index].result == nil { model.project.pages[index].result = OCRResult() }
+                        model.project.pages[index].result?.blocks = [TextBlock(type: .paragraph, text: text)]
+                        model.project.pages[index].isProofread = true
+                    })).font(.body).disabled(model.isRunning)
+                } else {
+                    let pageProject = BookProject(title: "", author: "", pages: [model.project.pages[index]], settings: model.project.settings)
+                    ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                }
+                if let result = model.project.pages[index].result {
+                    if !result.uncertainTexts.isEmpty { Text("判読要確認: " + result.uncertainTexts.joined(separator: "、")).foregroundStyle(.orange) }
+                    if result.pageNumber != nil || !result.runningHeaders.isEmpty {
+                        Text("除外候補: " + ([result.pageNumber].compactMap { $0 } + result.runningHeaders).joined(separator: " / ")).font(.caption)
+                        Button("除外候補を本文に復元") {
+                            let text = ([result.pageNumber].compactMap { $0 } + result.runningHeaders).joined(separator: "\n")
+                            model.project.pages[index].result?.blocks.insert(TextBlock(type: .paragraph, text: text), at: 0)
+                            model.project.pages[index].result?.pageNumber = nil; model.project.pages[index].result?.runningHeaders = []
+                        }.disabled(model.isRunning)
+                    }
+                }
+                if let message = model.project.pages[index].errorMessage { Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                HStack {
+                    Button("再OCR") { model.retrySelected(); model.start() }
+                    Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].isProofread = true }
+                }.disabled(model.isRunning)
+            }.padding(8)
+        } else { ContentUnavailableView("OCR結果", systemImage: "text.page") }
+    }
+    private func export() {
+        let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.prompt = "書き出し"
+        guard panel.runModal() == .OK, let directory = panel.url else { return }
+        do {
+            let name = (model.project.title.isEmpty ? "output" : model.project.title).replacingOccurrences(of: "/", with: "_")
+            try TextExporter.render(project: model.project, format: .aozora).write(to: directory.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
+            try TextExporter.render(project: model.project, format: .markdown).write(to: directory.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8)
+        } catch { model.error = error.localizedDescription }
+    }
+}
+
+private struct Thumbnail: View {
+    let url: URL
+    var body: some View {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 80] as CFDictionary) {
+            Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 36, height: 50)
+        } else { Image(systemName: "photo").frame(width: 36, height: 50) }
+    }
+}
