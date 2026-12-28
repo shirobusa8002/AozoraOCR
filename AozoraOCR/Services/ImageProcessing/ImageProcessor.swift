@@ -28,6 +28,7 @@ struct ImageProcessor: Sendable {
                 p.needsReview = review; if review { p.reviewReasons.append("image") }; p.bookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                 p.fileSize = values?.fileSize.map(Int64.init); p.modificationDate = values?.contentModificationDate
                 p.layoutRegions = Self.topRegions(source)
+                p.deskewAngle = (try? SkewEstimator.estimate(url: url)) ?? 0
                 return p
             }
             // Split only when a clear central gutter separates ink on both sides.
