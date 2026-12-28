@@ -91,6 +91,7 @@ struct ImageProcessor: Sendable {
         return CGFloat((best.lowerBound + best.upperBound) / 2) / CGFloat(w)
     }
     func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
+        try autoreleasepool {
         var stale = false
         let resolved = page.bookmark.flatMap { try? URL(resolvingBookmarkData: $0, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) } ?? page.sourceURL
         let accessed = resolved.startAccessingSecurityScopedResource()
@@ -106,5 +107,6 @@ struct ImageProcessor: Sendable {
         let bitmap = NSBitmapImageRep(cgImage: rendered)
         guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { throw ImageProcessingError.invalidImage }
         return data
+        }
     }
 }
