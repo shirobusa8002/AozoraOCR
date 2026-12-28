@@ -131,27 +131,37 @@ final class ProjectViewModel: ObservableObject {
     private func endActivity() { if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil } }
     private func runQueue() async {
         defer { for i in project.pages.indices where project.pages[i].status == .processing { project.pages[i].status = .pending }; isRunning = false; endActivity(); saveNow() }
-        while !Task.isCancelled, let index = project.pages.firstIndex(where: { $0.status == .pending && !$0.isProofread && (onlyPageID == nil || $0.id == onlyPageID) }) {
+        while !Task.isCancelled, let index = project.pages.firstIndex(where: { $0.status == .pending && (!$0.isProofread || $0.id == onlyPageID) && (onlyPageID == nil || $0.id == onlyPageID) }) {
             let id = project.pages[index].id
             project.pages[index].status = .processing; if !saveNow() { project.pages[index].status = .pending; break }
             let start = Date()
             do {
                 let response = try await recognize(project.pages[index], project.settings)
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
-                project.pages[i].result = response.result; project.pages[i].rawResponse = response.rawResponse
+                if let result = response.result {
+                    project.pages[i].result = result
+                    project.pages[i].isProofread = false
+                    project.pages[i].restoredTexts = []
+                    project.pages[i].heldTexts = []
+                    project.pages[i].excludedTexts = []
+                    project.pages[i].reviewReasons.removeAll { $0 == "model" || $0 == "response" }
+                }
+                project.pages[i].rawResponse = response.rawResponse
                 if response.needsReview { project.pages[i].reviewReasons.append(response.result == nil ? "response" : "model") }; project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
                 let duration = Date().timeIntervalSince(start); elapsedPerPage = elapsedPerPage.map { ($0 + duration) / 2 } ?? duration
             } catch {
                 guard let i = project.pages.firstIndex(where: { $0.id == id }) else { continue }
                 if Task.isCancelled { project.pages[i].status = .pending; break }
                 if case LMStudioError.disconnected = error { project.pages[i].status = .pending; connection = "未接続"; self.error = "LM Studioとの接続が切れました。接続を確認して再開してください。"; saveNow(); break }
+                if case LMStudioError.server = error { project.pages[i].status = .pending; self.error = error.localizedDescription; saveNow(); break }
+                if case LMStudioError.modelMissing = error { project.pages[i].status = .pending; self.error = error.localizedDescription; saveNow(); break }
                 project.pages[i].status = .failed; project.pages[i].errorMessage = error.localizedDescription
             }
             PageReview.assess(&project.pages)
             if !saveNow() { break }
         }
     }
-    func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].isProofread = false; project.pages[i].reviewConfirmed = false; project.pages[i].reviewReasons.removeAll { $0 == "model" || $0 == "response" }; scheduleSave() }
+    func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].reviewConfirmed = false; scheduleSave() }
     func retryErrors() { for i in project.pages.indices where project.pages[i].status == .failed { project.pages[i].status = .pending }; scheduleSave() }
     func moveSelected(_ delta: Int) {
         guard let i = selectedIndex else { return }; let destination = i + delta

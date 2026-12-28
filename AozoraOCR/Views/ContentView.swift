@@ -72,7 +72,7 @@ struct ContentView: View {
             }
             HStack {
                 Button("↑") { model.moveSelected(-1) }; Button("↓") { model.moveSelected(1) }
-                Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? .pending : .excluded } }
+                Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }
                 Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
             }.disabled(model.isRunning)
         }.padding(8)
@@ -162,7 +162,7 @@ struct ContentView: View {
                         }.disabled(model.isRunning)
                     } else {
                         Text("構造化された本文はありません。")
-                        Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true }
+                        Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true; model.project.pages[index].status = .completed }
                     }
                     if let raw = model.project.pages[index].rawResponse { DisclosureGroup("OCRの生応答") { ScrollView { Text(raw).textSelection(.enabled) }.frame(maxHeight: 160) } }
                 } else {
@@ -170,6 +170,10 @@ struct ContentView: View {
                     ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
                 }
                 if let result = model.project.pages[index].result {
+                    HStack {
+                        Toggle("前ページから続く", isOn: Binding(get: { model.project.pages[index].result?.continuesFromPreviousPage ?? false }, set: { model.project.pages[index].result?.continuesFromPreviousPage = $0; model.project.pages[index].isProofread = true }))
+                        Toggle("次ページへ続く", isOn: Binding(get: { model.project.pages[index].result?.continuesToNextPage ?? false }, set: { model.project.pages[index].result?.continuesToNextPage = $0; model.project.pages[index].isProofread = true }))
+                    }.disabled(model.isRunning)
                     if !result.uncertainTexts.isEmpty { Text("判読要確認: " + result.uncertainTexts.joined(separator: "、")).foregroundStyle(.orange) }
                     let candidates = Array(Set([result.pageNumber].compactMap { $0 } + result.runningHeaders + model.project.pages[index].heldTexts + model.project.pages[index].restoredTexts + model.project.pages[index].excludedTexts)).sorted()
                     ForEach(candidates, id: \.self) { candidate in
