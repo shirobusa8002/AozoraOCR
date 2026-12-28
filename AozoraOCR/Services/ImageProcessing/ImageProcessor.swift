@@ -78,9 +78,11 @@ struct ImageProcessor: Sendable {
         return CGFloat(x) / CGFloat(w)
     }
     func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
-        let accessed = page.sourceURL.startAccessingSecurityScopedResource()
-        defer { if accessed { page.sourceURL.stopAccessingSecurityScopedResource() } }
-        guard let source = CGImageSourceCreateWithURL(page.sourceURL as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: max(1, settings.maxImageDimension)] as CFDictionary) else { throw ImageProcessingError.invalidImage }
+        var stale = false
+        let resolved = page.bookmark.flatMap { try? URL(resolvingBookmarkData: $0, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) } ?? page.sourceURL
+        let accessed = resolved.startAccessingSecurityScopedResource()
+        defer { if accessed { resolved.stopAccessingSecurityScopedResource() } }
+        guard let source = CGImageSourceCreateWithURL(resolved as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: max(1, settings.maxImageDimension)] as CFDictionary) else { throw ImageProcessingError.invalidImage }
         let c = page.crop.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !c.isNull, c.width > 0, c.height > 0, let cropped = image.cropping(to: CGRect(x: c.minX * CGFloat(image.width), y: c.minY * CGFloat(image.height), width: c.width * CGFloat(image.width), height: c.height * CGFloat(image.height)).integral) else { throw ImageProcessingError.invalidCrop }
         let degrees = Double(page.rotation) + page.deskewAngle
