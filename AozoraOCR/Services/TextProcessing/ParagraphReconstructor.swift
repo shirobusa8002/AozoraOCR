@@ -84,7 +84,7 @@ struct ParagraphReconstructor: Sendable {
         let counts = columns.map { max(1, Int((Double($0.bottom - $0.top) / Double(pitch)).rounded())) }
         let estimated = counts.reduce(0,+)
         guard abs(estimated - visibleTotal) <= max(8, visibleTotal / 12) else { return unchanged(original, "画像とOCR文字数が一致しません（画像約\(estimated)、OCR \(visibleTotal)）。") }
-        let allBoundaries = tokenBoundaries(tokens)
+        let allBoundaries = tokenBoundaries(tokens, blockStarts: Set(existing))
         let maximumBottom = columns.map(\.bottom).max() ?? 0
         var geometric: [Int: Bool] = [:]; var cumulative = 0; var lastGeometric = 0
         for index in columns.indices.dropLast() {
@@ -110,11 +110,15 @@ struct ParagraphReconstructor: Sendable {
             guard !range.isEmpty else { continue }
             var text = tokens[range].map(\.raw).joined()
             let trimmed = text.drop(while: { $0 == "　" || $0 == " " })
-            let isDialogue = trimmed.hasPrefix("「") || trimmed.hasPrefix("『")
-            let indent = index == 0 ? columns[0].top - baseline > Int(Double(pitch) * 0.55) : (geometric[boundaries[index]] ?? false)
-            if indent && !isDialogue && !text.hasPrefix("　") && !text.hasPrefix(" ") { text = "　" + text }
             let originalIndex = existing.filter { $0 <= range.lowerBound }.count
-            let type = isDialogue ? BlockType.dialogue : original.blocks[min(originalIndex, original.blocks.count - 1)].type
+            let originalType = original.blocks[min(originalIndex, original.blocks.count - 1)].type
+            let isDialogue = trimmed.hasPrefix("「") || trimmed.hasPrefix("『") || originalType == .dialogue
+            let indent = index == 0 ? columns[0].top - baseline > Int(Double(pitch) * 0.55) : (geometric[boundaries[index]] ?? false)
+            if indent && !isDialogue && !text.hasPrefix("　") {
+                if text.hasPrefix(" ") && !text.hasPrefix("  ") { text = "　" + text.dropFirst() }
+                else if !text.hasPrefix(" ") { text = "　" + text }
+            }
+            let type = isDialogue ? BlockType.dialogue : originalType
             rebuilt.append(TextBlock(type: type, text: text))
         }
         var result = original
@@ -130,28 +134,42 @@ struct ParagraphReconstructor: Sendable {
     private static func unchanged(_ result: OCRResult, _ reason: String) -> ParagraphReconstruction { ParagraphReconstruction(result: result, changed: false, needsReview: true, diagnostics: [reason]) }
     private static func median(_ values: [Int]) -> Int { let sorted = values.sorted(); return sorted[sorted.count / 2] }
     private static func tokenize(_ text: String) -> [Token] {
-        let regex = try! NSRegularExpression(pattern: "｜([^《｜\\n]+)《([^》\\n]+)》|([\\p{Han}]+)《([^》\\n]+)》")
+        let regex = try! NSRegularExpression(pattern: "｜([^《｜\\n]+)《([^》\\n]+)》|([\\p{Han}]+)《([^》\\n]+)》|［＃[^］\\n]*］")
         let ns = text as NSString; let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
         var tokens: [Token] = []; var offset = 0
         func appendPlain(_ value: String) { for ch in value { tokens.append(Token(raw: String(ch), visible: ch.isWhitespace ? 0 : 1, character: ch)) } }
         for match in matches {
             appendPlain(ns.substring(with: NSRange(location: offset, length: match.range.location - offset)))
             let base = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 3)
-            tokens.append(Token(raw: ns.substring(with: match.range), visible: ns.substring(with: base).count, character: nil)); offset = NSMaxRange(match.range)
+            let visible = base.location == NSNotFound ? 0 : ns.substring(with: base).count
+            tokens.append(Token(raw: ns.substring(with: match.range), visible: visible, character: nil)); offset = NSMaxRange(match.range)
         }
         appendPlain(ns.substring(from: offset)); return tokens
     }
     private struct Boundary { var position: Int; var visible: Int; var terminal: Bool }
-    private static func tokenBoundaries(_ tokens: [Token]) -> [Boundary] {
+    private static func tokenBoundaries(_ tokens: [Token], blockStarts: Set<Int>) -> [Boundary] {
         var visible = 0; var result: [Boundary] = []; var quoteDepth = 0
+        var quoteStartsParagraph = false; var previousCharacter: Character?; var deferredTerminal = false
         for (index, token) in tokens.enumerated() {
             visible += token.visible
             if let character = token.character {
-                if character == "「" || character == "『" || character == "（" || character == "(" { quoteDepth += 1 }
+                if character == "「" || character == "『" || character == "（" || character == "(" {
+                    if quoteDepth == 0 { quoteStartsParagraph = (character == "「" || character == "『") && (blockStarts.contains(index) || previousCharacter == nil || "。！？!?」』".contains(previousCharacter!)) }
+                    quoteDepth += 1
+                }
                 if character == "」" || character == "』" || character == "）" || character == ")" { quoteDepth = max(0, quoteDepth - 1) }
+                let isClosingQuote = character == "」" || character == "』"
+                let terminal = quoteDepth == 0 && ("。！？!?".contains(character) || (isClosingQuote && quoteStartsParagraph))
+                let followedByAnnotation = index + 1 < tokens.count && tokens[index + 1].raw.hasPrefix("［＃")
+                deferredTerminal = terminal && followedByAnnotation
+                result.append(Boundary(position: index + 1, visible: visible, terminal: terminal && !followedByAnnotation))
+                if !character.isWhitespace { previousCharacter = character }
+            } else {
+                let isAnnotation = token.raw.hasPrefix("［＃")
+                let moreAnnotations = index + 1 < tokens.count && tokens[index + 1].raw.hasPrefix("［＃")
+                result.append(Boundary(position: index + 1, visible: visible, terminal: isAnnotation && deferredTerminal && !moreAnnotations))
+                if !isAnnotation || !moreAnnotations { deferredTerminal = false }
             }
-            let terminal = quoteDepth == 0 && (token.character.map { "。！？!?」』".contains($0) } ?? false)
-            result.append(Boundary(position: index + 1, visible: visible, terminal: terminal))
         }
         return result
     }
