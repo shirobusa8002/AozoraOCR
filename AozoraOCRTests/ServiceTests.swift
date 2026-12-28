@@ -46,7 +46,9 @@ struct ServiceTests {
         let image = NSImage(size: NSSize(width: 400, height: 600))
         image.lockFocus(); NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 400, height: 600).fill()
         NSColor.black.setFill(); NSRect(x: 80, y: 530, width: 70, height: 12).fill(); image.unlockFocus()
-        let data = try #require(NSBitmapImageRep(data: try #require(image.tiffRepresentation))?.representation(using: .jpeg, properties: [:]))
+        let tiff = try #require(image.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: tiff))
+        let data = try #require(bitmap.representation(using: .jpeg, properties: [:]))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
         defer { try? FileManager.default.removeItem(at: url) }
         try data.write(to: url)
