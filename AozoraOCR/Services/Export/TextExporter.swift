@@ -12,7 +12,7 @@ struct TextExporter {
             guard let result = page.result else { previous = nil; previousPage = nil; continue }
             for restored in page.heldTexts + page.restoredTexts { output.append(restored) }
             for (index, block) in result.blocks.enumerated() {
-                let text = format == .markdown ? markdownRuby(block.text) : block.text
+                let text = format == .markdown ? markdownEmphasis(markdownRuby(block.text)) : block.text
                 let formatted: String
                 switch (format, block.type) {
                 case (.aozora, .heading): formatted = "［＃大見出し］\(text)［＃大見出し終わり］"
@@ -38,6 +38,19 @@ struct TextExporter {
             let base = escape(ns.substring(with: match.range(at: 1)))
             let reading = escape(ns.substring(with: match.range(at: 2)))
             if let range = Range(match.range, in: output) { output.replaceSubrange(range, with: "<ruby>\(base)<rt>\(reading)</rt></ruby>") }
+        }
+        return output
+    }
+    private static func markdownEmphasis(_ input: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "([^\\n]+?)［＃「([^」]+)」に傍点］") else { return input }
+        let ns = input as NSString
+        var output = input
+        for match in regex.matches(in: input, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let before = ns.substring(with: match.range(at: 1))
+            let target = ns.substring(with: match.range(at: 2))
+            guard before.hasSuffix(target), let range = Range(match.range, in: output) else { continue }
+            let prefix = String(before.dropLast(target.count))
+            output.replaceSubrange(range, with: prefix + "<span style=\"text-emphasis: sesame\">" + escape(target) + "</span>")
         }
         return output
     }
