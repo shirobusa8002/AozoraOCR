@@ -105,8 +105,11 @@ struct ParagraphReconstructor: Sendable {
                 let secondDistance = abs(ranked[1].visible - cumulative)
                 if secondDistance - firstDistance <= 1 { ambiguousCount += 1 }
             }
-            let nearbyOriginal = existing.min(by: { abs($0 - closest.position) < abs($1 - closest.position) })
-            let position = nearbyOriginal.map { abs($0 - closest.position) <= 1 ? $0 : closest.position } ?? closest.position
+            // Existing OCR boundaries within the geometric window are stronger evidence
+            // than an earlier sentence ending within the same paragraph.
+            let originalCandidate = ranked.first { existing.contains($0.position) }
+            let position = originalCandidate?.position ?? closest.position
+            if let originalCandidate, abs(originalCandidate.visible - cumulative) > abs(closest.visible - cumulative) + 1 { ambiguousCount += 1 }
             if position > lastGeometric { geometric[position] = indented || next.gapBefore; lastGeometric = position }
         }
         let boundaries = ([0] + Array(Set(existing + Array(geometric.keys))).sorted() + [tokens.count])
@@ -130,13 +133,23 @@ struct ParagraphReconstructor: Sendable {
         var result = original
         let sameBlocks = original.blocks.map(\.text) == rebuilt.map(\.text) && original.blocks.map(\.type) == rebuilt.map(\.type)
         if !sameBlocks { result.blocks = rebuilt }
-        var review = ambiguousCount > 0
+        var suspiciousExisting = 0
+        for index in existing.indices {
+            let position = existing[index]
+            guard geometric[position] == nil, original.blocks[index].type == .paragraph, original.blocks[index + 1].type == .paragraph else { continue }
+            let previous = original.blocks[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let next = original.blocks[index + 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let unfinished = previous.last.map { !"。！？!?」』".contains($0) } ?? false
+            let particleStart = next.count >= 2 && "にをがでへと".contains(next.first!) && next.dropFirst().first == "、"
+            if unfinished || particleStart { suspiciousExisting += 1 }
+        }
+        var review = ambiguousCount > 0 || suspiciousExisting > 0
         let hasDistinctIndentGroup = columns.contains { $0.top - baseline > Int(Double(pitch) * 0.55) }
         if hasDistinctIndentGroup, columns[0].top - baseline <= Int(Double(pitch) * 0.4), let first = rebuilt.first, first.type == .paragraph, !first.text.hasPrefix("　"), !original.continuesFromPreviousPage {
             result.continuesFromPreviousPage = true; review = true
         }
         let changed = result != original
-        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)"] + (ambiguousCount > 0 ? ["候補が近い段落境界\(ambiguousCount)か所を確認してください。"] : []) + (result.continuesFromPreviousPage != original.continuesFromPreviousPage ? ["先頭列の継続判定を確認してください。"] : []))
+        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)"] + (ambiguousCount > 0 ? ["候補が近い段落境界\(ambiguousCount)か所を確認してください。"] : []) + (suspiciousExisting > 0 ? ["文の途中に見える既存境界\(suspiciousExisting)か所を確認してください。"] : []) + (result.continuesFromPreviousPage != original.continuesFromPreviousPage ? ["先頭列の継続判定を確認してください。"] : []))
     }
     private static func unchanged(_ result: OCRResult, _ reason: String) -> ParagraphReconstruction { ParagraphReconstruction(result: result, changed: false, needsReview: true, diagnostics: [reason]) }
     private static func median(_ values: [Int]) -> Int { let sorted = values.sorted(); return sorted[sorted.count / 2] }
