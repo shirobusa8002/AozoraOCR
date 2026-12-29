@@ -6,13 +6,13 @@ import Testing
 
 struct ParagraphReconstructorTests {
     /// A synthetic six-column grid. The dark marks are layout evidence, not OCR text.
-    private func fixture(allIndented: Bool = false) throws -> URL {
+    private func fixture(allIndented: Bool = false, extraIndented: Set<Int> = []) throws -> URL {
         let width = 640, height = 800
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
         context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         for column in 0..<6 {
-            let top = 40 + (allIndented || [0, 1, 3, 5].contains(column) ? 24 : 0)
+            let top = 40 + (allIndented || extraIndented.contains(column) || [0, 1, 3, 5].contains(column) ? 24 : 0)
             for row in 0..<12 { context.fill(CGRect(x: 500 - column * 55, y: height - top - row * 24 - 18, width: 18, height: 18)) }
         }
         let image = try #require(context.makeImage())
@@ -59,6 +59,26 @@ struct ParagraphReconstructorTests {
         #expect(single.result.blocks.first?.text.hasPrefix("　") == true)
         let multiple = try ParagraphReconstructor.reconstruct(page: page(url, blocks: [TextBlock(type: .paragraph, text: "  " + String(repeating: line, count: 6))]))
         #expect(multiple.result.blocks.first?.text.hasPrefix("  ") == true)
+    }
+    @Test func compressedEllipsisDialoguePreservesTextAndRequiresReview() throws {
+        let url = try fixture(extraIndented: [2]); defer { try? FileManager.default.removeItem(at: url) }
+        let line = String(repeating: "文", count: 11) + "。"
+        let blocks = [TextBlock(type: .paragraph, text: line), TextBlock(type: .dialogue, text: "「……」"), TextBlock(type: .paragraph, text: String(repeating: line, count: 4))]
+        let output = try ParagraphReconstructor.reconstruct(page: page(url, blocks: blocks))
+        #expect(output.needsReview)
+        #expect(output.result.blocks.contains { $0.type == .dialogue && $0.text == "「……」" })
+        #expect(output.result.blocks.map(\.text).joined().replacingOccurrences(of: "　", with: "") == blocks.map(\.text).joined())
+    }
+    @Test func closedDialoguePageFlagsContinuationForReview() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let text = "「" + String(repeating: "文", count: 70) + "」"
+        var input = page(url, blocks: [TextBlock(type: .dialogue, text: text)])
+        input.result?.continuesFromPreviousPage = true
+        input.result?.continuesToNextPage = true
+        let output = try ParagraphReconstructor.reconstruct(page: input)
+        #expect(output.needsReview)
+        #expect(!output.result.continuesFromPreviousPage)
+        #expect(!output.result.continuesToNextPage)
     }
     @Test func existingBoundaryBeatsEarlierSentenceEnding() throws {
         let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
