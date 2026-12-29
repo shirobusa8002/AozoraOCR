@@ -13,6 +13,27 @@ xcodebuild -project AozoraOCR.xcodeproj -scheme AozoraOCR -configuration Release
 
 Xcodeで生成されたプロジェクトを開き、AozoraOCRスキームで実行することもできます。テストは同スキームのTestから実行できます。
 
+## 配布用アプリの作成
+
+Xcode、XcodeGenとmacOS標準の開発ツールを用意し、リポジトリのルートで次を実行します。
+
+```sh
+Scripts/build_release.sh
+```
+
+macOS 15以降に対応するApple Silicon・Intel両対応のRelease版をビルドし、ローカルMac向けのアドホック署名を付けます。署名、アーキテクチャ、ディスクイメージを検証した後、次の2ファイルを生成します。
+
+- `dist/AozoraOCR.app` — 直接起動するアプリ。
+- `dist/AozoraOCR-1.0.0.dmg` — アプリ、`/Applications`へのリンク、日本語の「はじめに.txt」を含む読み取り専用イメージ。
+
+DMG内のアプリを「Applications」へドラッグしてインストールできます。自分のユーザフォルダ内の「アプリケーション」に配置することもできます。リリースはDeveloper ID署名・Apple公証を受けていないため、macOSのセキュリティ機能が起動を拒否する場合があります。セキュリティ設定を無効にせず、入手元と署名を確認してください。組織管理のMacでは管理者に確認してください。
+
+アプリ内で使うアイコンは、次のコマンドで再生成できます。スクリプトはAppIconの画像と定義を更新し、既存のAsset Catalogの親メタデータは保持します。
+
+```sh
+Scripts/generate_icon.swift
+```
+
 ## 使い方
 
 1. LM Studioでローカルサーバーを起動し、Vision対応のMuse Glimmer 1.5 30B UDをロードします。設定画面の接続確認で、指定したモデルIDが使えることを確認してください。
@@ -63,8 +84,6 @@ swiftc -parse-as-library AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProces
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 1280
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560
 ```
-
-配布用ビルドが存在する場合は `dist/AozoraOCR.app` から起動できます。
 
 300ページの合成負荷テストでは、600×900 JPEG 1枚を参照する300ページについて、実際の画像前処理・模擬OCR応答・SQLite保存を実行しました。1回の測定でRSSは開始186,433,536 B、51ページ257,179,648 B、151ページ257,736,704 B、250ページ255,229,952 B、最大259,981,312 B、終了255,377,408 Bでした。短時間の合成テストであり、実書籍・大きな画像・長時間推論でのメモリ使用を保証するものではありません。
 
