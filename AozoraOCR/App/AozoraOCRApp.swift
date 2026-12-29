@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AozoraOCRApp: App {
+    @NSApplicationDelegateAdaptor(InferenceApplicationDelegate.self) private var applicationDelegate
     @StateObject private var model: ProjectViewModel
     init() {
         let instance = ProjectViewModel()
@@ -18,13 +19,8 @@ struct AozoraOCRApp: App {
                 .onOpenURL { model.open($0) }
                 .onChange(of: model.project) { _, _ in model.scheduleSave() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.flush() }
-                .task {
-                    #if DEBUG
-                    if !ProcessInfo.processInfo.arguments.contains("-ui-testing-review-fixture") { model.checkConnection() }
-                    #else
-                    model.checkConnection()
-                    #endif
-                }
+                .onChange(of: model.project.settings.backend) { _, _ in model.inferenceBackendChanged() }
+                .task { await model.observeInferenceState() }
         }
         .defaultSize(width: 1200, height: 780)
         .commands {
@@ -45,5 +41,16 @@ struct AozoraOCRApp: App {
                 Button("保存") { if model.packageURL == nil { model.saveAs() } else { model.flush() } }.keyboardShortcut("s")
             }
         }
+    }
+}
+
+@MainActor
+final class InferenceApplicationDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task {
+            await LocalInferenceEngine.shared.stop()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

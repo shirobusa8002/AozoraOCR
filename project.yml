@@ -41,6 +41,10 @@ targets:
             UTTypeConformsTo: [com.apple.package]
             UTTypeTagSpecification:
               public.filename-extension: [aozoraocr]
+    postBuildScripts:
+      - name: Embed local inference runtime
+        script: '"$SRCROOT/Scripts/embed_inference.sh"'
+        basedOnDependencyAnalysis: false
     dependencies:
       - sdk: libsqlite3.tbd
   AozoraOCRTests:

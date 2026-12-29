@@ -13,7 +13,12 @@ final class ProjectViewModel: ObservableObject {
     @Published var isRunning = false
     @Published private(set) var isReconstructing = false
     @Published private(set) var reconstructionProgress = ""
-    var isBusy: Bool { isRunning || isReconstructing }
+    @Published var localModels = LocalModelConfiguration.load()
+    @Published private(set) var engineState = InferenceEngineState.stopped
+    @Published private(set) var isLoadingModel = false
+    @Published private(set) var modelFileStatus = ""
+    private var modelLoadTask: Task<Void, Never>?
+    var isBusy: Bool { isRunning || isReconstructing || isLoadingModel }
     @Published var elapsedPerPage: Double?
     @Published var packageURL: URL?
     private var store: ProjectStore?
@@ -26,7 +31,7 @@ final class ProjectViewModel: ObservableObject {
     private let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
     private let reconstruct: @Sendable (OCRPage) throws -> ParagraphReconstruction
     private let recognizeFurniture: @Sendable (OCRPage) throws -> [LayoutRegion]
-    init(furniture: @escaping @Sendable (OCRPage) throws -> [LayoutRegion] = { try FurnitureRecognizer().recognize(page: $0) }, reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }, recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
+    init(furniture: @escaping @Sendable (OCRPage) throws -> [LayoutRegion] = { try FurnitureRecognizer().recognize(page: $0) }, reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }, recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await OCRService().recognize(page: $0, settings: $1) }) {
         self.recognize = recognize
         self.reconstruct = reconstruct
         self.recognizeFurniture = furniture
@@ -165,11 +170,61 @@ final class ProjectViewModel: ObservableObject {
             } catch { self.error = error.localizedDescription }
         }
     }
+    func inspectLocalModels() {
+        do {
+            let urls = try localModels.resolve()
+            try LocalModelConfiguration.validateGGUF(urls.model)
+            try LocalModelConfiguration.validateGGUF(urls.projector)
+            modelFileStatus = "モデルファイルを検出済み"
+        } catch { modelFileStatus = error.localizedDescription }
+    }
+    func observeInferenceState() async {
+        inspectLocalModels()
+        while !Task.isCancelled {
+            engineState = await LocalInferenceEngine.shared.currentState()
+            if project.settings.backend == .embedded { connection = engineState.rawValue }
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        }
+    }
+    func selectLocalModel(projector: Bool) {
+        guard !isBusy else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
+        panel.message = projector ? "画像認識用のmmproj GGUFを選択してください。" : "Muse Glimmerのモデル本体GGUFを選択してください。"
+        if panel.runModal() == .OK, let url = panel.url {
+            localModels.select(url, projector: projector); localModels.save(); inspectLocalModels()
+            Task { await LocalInferenceEngine.shared.stop() }
+        }
+    }
+    func inferenceBackendChanged() {
+        Task { await LocalInferenceEngine.shared.stop() }
+        connection = project.settings.backend == .embedded ? "停止中" : "未確認"
+        scheduleSave()
+    }
+    func releaseLocalModel() {
+        guard !isBusy else { return }
+        Task { await LocalInferenceEngine.shared.stop() }
+    }
     func checkConnection() {
-        connection = "確認中"
-        Task {
-            do { let models = try await LMStudioClient().checkConnection(settings: project.settings); connection = models.contains(project.settings.model) ? "接続済み" : "モデル未ロード" }
-            catch { connection = "未接続"; self.error = error.localizedDescription }
+        guard !isBusy else { return }
+        if project.settings.backend == .embedded {
+            isLoadingModel = true
+            localModels.save()
+            let config = localModels
+            modelLoadTask = Task {
+                defer { isLoadingModel = false; modelLoadTask = nil }
+                do { _ = try await LocalInferenceEngine.shared.ensureReady(configuration: config) }
+                catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
+        } else {
+            connection = "確認中"
+            let settings = project.settings
+            Task {
+                do {
+                    let models = try await OCRClient().checkConnection(settings: settings)
+                    if project.settings == settings { connection = models.contains(settings.model) ? "接続済み" : "モデル未ロード" }
+                } catch { if project.settings == settings { connection = "未接続"; self.error = error.localizedDescription } }
+            }
         }
     }
     func start(only id: UUID? = nil) {
@@ -182,7 +237,7 @@ final class ProjectViewModel: ObservableObject {
         task = Task { await runQueue() }
     }
     func pause() { pauseRequested = true }
-    func cancel() { task?.cancel() }
+    func cancel() { task?.cancel(); modelLoadTask?.cancel() }
     private func endActivity() { if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil } }
     private func runQueue() async {
         defer { for i in project.pages.indices where project.pages[i].status == .processing { project.pages[i].status = .pending }; isRunning = false; pauseRequested = false; endActivity(); saveNow() }
@@ -242,7 +297,8 @@ final class ProjectViewModel: ObservableObject {
             } catch {
                 guard let i = project.pages.firstIndex(where: { $0.id == id }) else { continue }
                 if Task.isCancelled { project.pages[i].status = .pending; break }
-                if case LMStudioError.disconnected = error { project.pages[i].status = .pending; connection = "未接続"; self.error = "LM Studioとの接続が切れました。接続を確認して再開してください。"; saveNow(); break }
+                if error is LocalInferenceError { project.pages[i].status = .pending; connection = "エラー"; self.error = error.localizedDescription; saveNow(); break }
+                if case LMStudioError.disconnected = error { project.pages[i].status = .pending; connection = "未接続"; self.error = "推論サーバーとの接続が切れました。設定と状態を確認して再開してください。"; saveNow(); break }
                 if case LMStudioError.server = error { project.pages[i].status = .pending; self.error = error.localizedDescription; saveNow(); break }
                 if case LMStudioError.modelMissing = error { project.pages[i].status = .pending; self.error = error.localizedDescription; saveNow(); break }
                 project.pages[i].status = .failed; project.pages[i].errorMessage = error.localizedDescription

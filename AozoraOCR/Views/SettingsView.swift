@@ -8,17 +8,41 @@ struct SettingsView: View {
             Form {
                 TextField("書名", text: $model.project.title)
                 TextField("著者", text: $model.project.author)
-                TextField("LM Studio URL", text: $model.project.settings.endpoint)
-                TextField("モデルID", text: $model.project.settings.model)
+                Picker("推論方式", selection: $model.project.settings.backend) {
+                    ForEach(InferenceBackend.allCases, id: \.self) { backend in Text(backend.title).tag(backend) }
+                }
+                if model.project.settings.backend == .embedded {
+                    LabeledContent("モデル本体") {
+                        Text(model.localModels.modelPath.isEmpty ? "未指定" : URL(fileURLWithPath: model.localModels.modelPath).lastPathComponent)
+                            .lineLimit(2).help(model.localModels.modelPath)
+                        Button("選択…") { model.selectLocalModel(projector: false) }
+                    }
+                    LabeledContent("画像認識用") {
+                        Text(model.localModels.projectorPath.isEmpty ? "未指定" : URL(fileURLWithPath: model.localModels.projectorPath).lastPathComponent)
+                            .lineLimit(2).help(model.localModels.projectorPath)
+                        Button("選択…") { model.selectLocalModel(projector: true) }
+                    }
+                    Text(model.modelFileStatus).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("モデルを読み込む") { model.checkConnection() }
+                        Button("モデルを解放") { model.releaseLocalModel() }
+                        Text(model.engineState.rawValue)
+                    }
+                } else {
+                    TextField("ローカルサーバーURL", text: $model.project.settings.endpoint)
+                    TextField("モデルID", text: $model.project.settings.model)
+                    HStack { Button("接続確認") { model.checkConnection() }; Text(model.connection) }
+                }
                 TextField("最大トークン", value: $model.project.settings.maxTokens, format: .number)
                 TextField("画像の最大長辺", value: $model.project.settings.maxImageDimension, format: .number)
                 TextField("タイムアウト（秒）", value: $model.project.settings.timeout, format: .number)
                 TextField("再試行回数", value: $model.project.settings.retries, format: .number)
-                HStack { Button("接続確認") { model.checkConnection() }; Text(model.connection) }
                 Button("画像フォルダを再指定…") { model.relinkFolder() }
             }.disabled(model.isBusy)
-            HStack { Spacer(); Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction) }
-        }.padding().frame(width: 480)
+            HStack {
+                if model.isLoadingModel { ProgressView().controlSize(.small); Button("読み込みをキャンセル") { model.cancel() } }
+                Spacer(); Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }.padding().frame(width: 640)
     }
 }
 
