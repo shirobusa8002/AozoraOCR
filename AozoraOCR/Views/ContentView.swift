@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @ObservedObject var model: ProjectViewModel
+    @ObservedObject var textDisplay: OCRTextDisplaySettings
     @State private var showSettings = false
     @State private var showSearch = false
     @State private var zoom = 1.0
@@ -200,7 +201,16 @@ struct ContentView: View {
         if let index = model.selectedIndex {
             let pageID = model.project.pages[index].id
             VStack(alignment: .leading) {
-                Picker("表示", selection: $preview) { Text("本文").tag(0); Text("青空文庫").tag(1); Text("Markdown").tag(2) }.pickerStyle(.segmented)
+                Picker("表示", selection: $preview) { Text("本文").tag(0); Text("青空文庫").tag(1); Text("Markdown").tag(2) }.pickerStyle(.segmented).accessibilityIdentifier("ocr.preview.mode")
+                HStack {
+                    Text("文字サイズ")
+                    Button("−") { textDisplay.decrease() }.disabled(!textDisplay.canDecrease)
+                        .accessibilityLabel("OCR文字を縮小").accessibilityIdentifier("ocr.font.decrease")
+                    Text("\(Int(textDisplay.fontSize)) pt").monospacedDigit().accessibilityIdentifier("ocr.font.size")
+                    Button("＋") { textDisplay.increase() }.disabled(!textDisplay.canIncrease)
+                        .accessibilityLabel("OCR文字を拡大").accessibilityIdentifier("ocr.font.increase")
+                    Button("標準") { textDisplay.reset() }.accessibilityIdentifier("ocr.font.reset")
+                }.font(.caption)
                 if preview == 0 {
                     if let result = model.project.pages[index].result {
                         ScrollView {
@@ -210,9 +220,9 @@ struct ContentView: View {
                                     TextEditor(text: Binding(get: {
                                         model.project.pages.first(where: { $0.id == pageID })?.result?.blocks.first(where: { $0.id == block.id })?.text ?? ""
                                     }, set: { value in
-                                        guard let p = model.project.pages.firstIndex(where: { $0.id == pageID }), let b = model.project.pages[p].result?.blocks.firstIndex(where: { $0.id == block.id }) else { return }
+                                        guard let p = model.project.pages.firstIndex(where: { $0.id == pageID }), let b = model.project.pages[p].result?.blocks.firstIndex(where: { $0.id == block.id }), model.project.pages[p].result?.blocks[b].text != value else { return }
                                         model.project.pages[p].result?.blocks[b].text = value; model.project.pages[p].isProofread = true
-                                    })).frame(minHeight: 100)
+                                    })).font(.system(size: textDisplay.fontSize)).frame(minHeight: max(100, textDisplay.fontSize * 5))
                                     if block.text.contains("《") || block.text.contains("判読") { Text("ルビ・判読箇所: " + block.text).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                                 }
                             }
@@ -221,10 +231,10 @@ struct ContentView: View {
                         Text("構造化された本文はありません。")
                         Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true; model.project.pages[index].status = .completed }.disabled(model.isBusy)
                     }
-                    if let raw = model.project.pages[index].rawResponse { DisclosureGroup("OCRの生応答") { ScrollView { Text(raw).textSelection(.enabled) }.frame(maxHeight: 160) } }
+                    if let raw = model.project.pages[index].rawResponse { DisclosureGroup("OCRの生応答") { ScrollView { Text(raw).font(.system(size: textDisplay.fontSize)).textSelection(.enabled) }.frame(maxHeight: 160) } }
                 } else {
                     let pageProject = BookProject(title: "", author: "", pages: [model.project.pages[index]], settings: model.project.settings)
-                    ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                    ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).font(.system(size: textDisplay.fontSize)).accessibilityIdentifier("ocr.preview.text").frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
                 }
                 if let result = model.project.pages[index].result {
                     HStack {

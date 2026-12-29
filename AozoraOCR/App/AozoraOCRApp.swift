@@ -4,6 +4,7 @@ import SwiftUI
 struct AozoraOCRApp: App {
     @NSApplicationDelegateAdaptor(InferenceApplicationDelegate.self) private var applicationDelegate
     @StateObject private var model: ProjectViewModel
+    @StateObject private var textDisplay: OCRTextDisplaySettings
     init() {
         let instance = ProjectViewModel()
         #if DEBUG
@@ -12,10 +13,17 @@ struct AozoraOCRApp: App {
         }
         #endif
         _model = StateObject(wrappedValue: instance)
+        var displayDefaults = UserDefaults.standard
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-runtime-isolated") {
+            displayDefaults = UserDefaults(suiteName: "AozoraOCR.FontUITests.\(ProcessInfo.processInfo.processIdentifier)")!
+        }
+        #endif
+        _textDisplay = StateObject(wrappedValue: OCRTextDisplaySettings(defaults: displayDefaults))
     }
     var body: some Scene {
         WindowGroup {
-            ContentView(model: model)
+            ContentView(model: model, textDisplay: textDisplay)
                 .onOpenURL { model.open($0) }
                 .onChange(of: model.project) { _, _ in model.scheduleSave() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.flush() }
@@ -24,6 +32,16 @@ struct AozoraOCRApp: App {
         }
         .defaultSize(width: 1200, height: 780)
         .commands {
+            CommandGroup(after: .toolbar) {
+                Button("OCR文字を拡大") { textDisplay.increase() }
+                    .keyboardShortcut("+", modifiers: .command).disabled(!textDisplay.canIncrease)
+                Button("OCR文字を拡大（セミコロン）") { textDisplay.increase() }
+                    .keyboardShortcut(";", modifiers: .command).disabled(!textDisplay.canIncrease)
+                Button("OCR文字を縮小") { textDisplay.decrease() }
+                    .keyboardShortcut("-", modifiers: .command).disabled(!textDisplay.canDecrease)
+                Button("OCR文字サイズを標準に戻す") { textDisplay.reset() }
+                    .keyboardShortcut("0", modifiers: .command)
+            }
             CommandMenu("校正") {
                 Button("前の要確認ページ") { model.navigateReview(.previous) }
                     .keyboardShortcut(.leftArrow, modifiers: [.option, .command])

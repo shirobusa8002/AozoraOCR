@@ -50,6 +50,42 @@ final class AozoraOCRUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["runtime.validation"].exists)
         XCTAssertFalse(app.buttons["以前の版に戻す"].isEnabled)
     }
+    func testOCRFontShortcutsWorkWhileEditingAndAcrossPreviews() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-review-fixture", "-ui-testing-runtime-isolated"]
+        app.launch()
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        let original = text(editor)
+        let size = app.staticTexts["ocr.font.size"]
+        XCTAssertEqual(text(size), "14 pt")
+        editor.click()
+        editor.typeKey("-", modifierFlags: [.command])
+        XCTAssertEqual(text(size), "12 pt")
+        editor.typeKey(";", modifierFlags: [.command])
+        XCTAssertEqual(text(size), "14 pt")
+        editor.typeKey("+", modifierFlags: [.command])
+        XCTAssertEqual(text(size), "16 pt")
+        XCTAssertEqual(text(editor), original, "表示サイズ変更でOCR本文を編集しない")
+        app.buttons["review.next"].click()
+        XCTAssertEqual(text(size), "16 pt", "ページを移動しても表示サイズを保持する")
+        let aozora = app.descendants(matching: .any).matching(identifier: "青空文庫").firstMatch
+        XCTAssertTrue(aozora.exists)
+        aozora.click()
+        XCTAssertTrue(app.staticTexts["ocr.preview.text"].exists)
+        app.buttons["ocr.font.increase"].click()
+        XCTAssertEqual(text(size), "18 pt")
+        app.descendants(matching: .any).matching(identifier: "Markdown").firstMatch.click()
+        XCTAssertTrue(app.staticTexts["ocr.preview.text"].exists)
+        app.typeKey("-", modifierFlags: [.command])
+        XCTAssertEqual(text(size), "16 pt")
+        app.typeKey("0", modifierFlags: [.command])
+        XCTAssertEqual(text(size), "14 pt")
+        app.menuBars.menuBarItems["View"].click()
+        XCTAssertTrue(app.menuItems["OCR文字を拡大"].exists)
+        app.menuItems["OCR文字を拡大"].click()
+        XCTAssertEqual(text(size), "16 pt")
+    }
     func testReviewNavigationShortcutsMenuAndReasons() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-review-fixture"]
