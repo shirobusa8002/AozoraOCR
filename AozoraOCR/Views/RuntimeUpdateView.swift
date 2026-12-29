@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RuntimeUpdateView: View {
+    @ObservedObject var projectModel: ProjectViewModel
     @StateObject private var model = RuntimeUpdateViewModel()
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -19,8 +20,17 @@ struct RuntimeUpdateView: View {
                     Text("ビルド: \(manifest.builtAt) / macOS \(manifest.buildOS)").font(.caption)
                 } else { Text("旧形式のリビジョン情報です。ビルド詳細は記録されていません。").font(.caption) }
             } else { Text("使用中のランタイム情報を読み取れません。").foregroundStyle(.red) }
+            HStack {
+                Text("現在のファイル・環境の検証状態: \(model.validationStatus.rawValue)").accessibilityIdentifier("runtime.validation")
+                Button("検証状態を照合") { Task { await model.inspectValidation(config: projectModel.localModels, settings: projectModel.project.settings) } }
+                    .disabled(model.isInspectingValidation)
+                if model.isInspectingValidation { ProgressView().controlSize(.small) }
+            }
+            if let details = model.validationDetails { Text(details).font(.caption) }
+            Text("同梱b13743の過去の検証範囲: Apple M5・24GB、UD-IQ2_MとBF16 mmproj（2026-12-29）。Intelの実モデル動作は未評価です。")
+                .font(.caption).foregroundStyle(.secondary)
             if let latest = model.cache.release {
-                Text("GitHubの正式最新版: \(latest.tag_name)")
+                Text("GitHubの正式最新版: \(latest.tag_name)（公開情報のみ・実行ファイルは未検証）")
                 Text(model.confirmedThisSession ? latest.comparison(to: model.currentRuntime?.tag).rawValue : "前回成功時の情報です。最新版は再確認してください。")
                 Text("公開: \(latest.published_at.formatted())").font(.caption)
                 DisclosureGroup("最新版の変更履歴") {
