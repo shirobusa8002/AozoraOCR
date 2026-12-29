@@ -81,7 +81,7 @@ struct ParagraphReconstructor: Sendable {
         var existing: [Int] = []; var count = 0
         for part in blockTokens.dropLast() { count += part.count; existing.append(count) }
         let visibleTotal = tokens.reduce(0) { $0 + $1.visible }
-        let counts = columns.map { max(1, Int((Double($0.bottom - $0.top) / Double(pitch)).rounded())) }
+        var counts = columns.map { max(1, Int((Double($0.bottom - $0.top) / Double(pitch)).rounded())) }
         let estimated = counts.reduce(0,+)
         guard abs(estimated - visibleTotal) <= max(8, visibleTotal / 12) else { return unchanged(original, "画像とOCR文字数が一致しません（画像約\(estimated)、OCR \(visibleTotal)）。") }
         let allBoundaries = tokenBoundaries(tokens, blockStarts: Set(existing))
@@ -110,7 +110,22 @@ struct ParagraphReconstructor: Sendable {
             let originalCandidate = ranked.first { existing.contains($0.position) }
             let position = originalCandidate?.position ?? closest.position
             if let originalCandidate, abs(originalCandidate.visible - cumulative) > abs(closest.visible - cumulative) + 1 { ambiguousCount += 1 }
-            if position > lastGeometric { geometric[position] = indented || next.gapBefore; lastGeometric = position }
+            if position > lastGeometric {
+                geometric[position] = indented || next.gapBefore; lastGeometric = position
+                // A full vertical column may consist only of repeated ellipsis marks.
+                // OCR often compresses those marks, so use the existing dialogue block
+                // as a local length anchor without changing its characters.
+                if index + 2 < columns.count, let blockIndex = existing.firstIndex(of: position).map({ $0 + 1 }), blockIndex < original.blocks.count {
+                    let block = original.blocks[blockIndex]
+                    let marks = block.text.filter { !$0.isWhitespace && $0 != "「" && $0 != "」" && $0 != "『" && $0 != "』" }
+                    let endsBeforeNext = columns[index + 2].top - baseline >= Int(Double(pitch) * 0.4)
+                    let visible = blockTokens[blockIndex].reduce(0) { $0 + $1.visible }
+                    if block.type == .dialogue, !marks.isEmpty, marks.allSatisfy({ "…‥・.".contains($0) }), endsBeforeNext, visible > 0, counts[index + 1] > visible * 2 {
+                        counts[index + 1] = visible
+                        ambiguousCount += 1
+                    }
+                }
+            }
         }
         let boundaries = ([0] + Array(Set(existing + Array(geometric.keys))).sorted() + [tokens.count])
         var rebuilt: [TextBlock] = []
@@ -148,8 +163,15 @@ struct ParagraphReconstructor: Sendable {
         if hasDistinctIndentGroup, columns[0].top - baseline <= Int(Double(pitch) * 0.4), let first = rebuilt.first, first.type == .paragraph, !first.text.hasPrefix("　"), !original.continuesFromPreviousPage {
             result.continuesFromPreviousPage = true; review = true
         }
+        if let first = rebuilt.first, first.type == .dialogue, first.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("「"), result.continuesFromPreviousPage {
+            result.continuesFromPreviousPage = false; review = true
+        }
+        if let last = rebuilt.last, last.type == .dialogue, last.text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("」"), result.continuesToNextPage {
+            result.continuesToNextPage = false; review = true
+        }
         let changed = result != original
-        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)"] + (ambiguousCount > 0 ? ["候補が近い段落境界\(ambiguousCount)か所を確認してください。"] : []) + (suspiciousExisting > 0 ? ["文の途中に見える既存境界\(suspiciousExisting)か所を確認してください。"] : []) + (result.continuesFromPreviousPage != original.continuesFromPreviousPage ? ["先頭列の継続判定を確認してください。"] : []))
+        let continuationChanged = result.continuesFromPreviousPage != original.continuesFromPreviousPage || result.continuesToNextPage != original.continuesToNextPage
+        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)"] + (ambiguousCount > 0 ? ["候補が近い段落境界\(ambiguousCount)か所を確認してください。"] : []) + (suspiciousExisting > 0 ? ["文の途中に見える既存境界\(suspiciousExisting)か所を確認してください。"] : []) + (continuationChanged ? ["ページ境界の継続判定を確認してください。"] : []))
     }
     private static func unchanged(_ result: OCRResult, _ reason: String) -> ParagraphReconstruction { ParagraphReconstruction(result: result, changed: false, needsReview: true, diagnostics: [reason]) }
     private static func median(_ values: [Int]) -> Int { let sorted = values.sorted(); return sorted[sorted.count / 2] }
