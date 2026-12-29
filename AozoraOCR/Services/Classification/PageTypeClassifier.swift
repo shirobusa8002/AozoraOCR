@@ -23,7 +23,7 @@ struct PageTypeClassifier: Sendable {
         }
         guard nonwhite > width * height / 12, colored * 5 > nonwhite else { return nil }
         let aspect = Double(width) / Double(height)
-        if sourceIndex < 4 && aspect >= 1 && aspect < 1.3 { return .cover }
+        if aspect < 1.3 && (sourceIndex == 0 || (sourceIndex < 4 && aspect >= 1)) { return .cover }
         return .frontispiece
     }
 }
