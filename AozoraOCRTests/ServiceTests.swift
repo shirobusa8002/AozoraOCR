@@ -13,6 +13,21 @@ struct ServiceTests {
         #expect(TextExporter.render(project: project, format: .aozora).contains("｜星空《ほしぞら》を見上げた。"))
         #expect(TextExporter.render(project: project, format: .markdown).contains("<ruby>星空<rt>ほしぞら</rt></ruby>を見上げた。"))
     }
+    @Test func closedDialogueAtPageStartDoesNotJoinButContinuationStillDoes() {
+        var first = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/1.jpg"), order: 0)
+        first.result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "前ページの途中")], continuesToNextPage: true)
+        var second = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/2.jpg"), order: 1)
+        for text in ["「新しい会話」", " 『別の会話』  "] {
+            second.result = OCRResult(blocks: [TextBlock(type: .dialogue, text: text)], continuesFromPreviousPage: true)
+            let project = BookProject(pages: [first, second])
+            #expect(TextExporter.render(project: project, format: .aozora) == "前ページの途中\n" + text + "\n")
+            #expect(TextExporter.render(project: project, format: .markdown) == "前ページの途中\n\n" + text + "\n")
+        }
+        second.result = OCRResult(blocks: [TextBlock(type: .dialogue, text: "から続く発話」")], continuesFromPreviousPage: true)
+        let continued = BookProject(pages: [first, second])
+        #expect(TextExporter.render(project: continued, format: .aozora) == "前ページの途中から続く発話」\n")
+        #expect(TextExporter.render(project: continued, format: .markdown) == "前ページの途中から続く発話」\n")
+    }
     @Test func ambiguousHeaderIsPreserved() {
         var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/1.jpg"), order: 0)
         page.result = OCRResult(runningHeaders: ["章題"])
