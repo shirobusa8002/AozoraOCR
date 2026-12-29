@@ -270,6 +270,7 @@ final class ProjectViewModel: ObservableObject {
                         guard FileManager.default.fileExists(atPath: snapshot.sourceURL.path) else { throw CocoaError(.fileNoSuchFile) }
                         let suggestion = PageTypeClassifier.suggest(url: snapshot.sourceURL, sourceIndex: sourceIndex)
                         var input = snapshot; input.suggestedPageType = suggestion
+                        input.layoutRegions = try ImageProcessor().refreshLayoutRegions(page: snapshot)
                         return (suggestion, try worker(input))
                     }.value
                     guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
@@ -375,8 +376,12 @@ final class ProjectViewModel: ObservableObject {
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         for i in project.pages.indices {
             let url = folder.appendingPathComponent(project.pages[i].sourceURL.lastPathComponent)
-            if FileManager.default.fileExists(atPath: url.path) { project.pages[i].sourceURL = url; project.pages[i].bookmark = try? SourceBookmark.make(for: url) }
+            if FileManager.default.fileExists(atPath: url.path) {
+                if project.pages[i].sourceURL.standardizedFileURL != url.standardizedFileURL && !project.pages[i].reviewReasons.contains("furnitureAnalysis") { project.pages[i].reviewReasons.append("furnitureAnalysis") }
+                project.pages[i].sourceURL = url; project.pages[i].bookmark = try? SourceBookmark.make(for: url)
+            }
         }
+        PageReview.assess(&project.pages)
         scheduleSave()
     }
 }

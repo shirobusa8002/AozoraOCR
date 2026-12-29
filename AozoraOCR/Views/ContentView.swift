@@ -37,6 +37,10 @@ struct ContentView: View {
                     Button("選択ページを復元") { model.reconstructExisting(selectedOnly: true) }.disabled(model.selectedID == nil)
                     Button("未校正ページを一括復元") { model.reconstructExisting(selectedOnly: false) }
                 } label: { Label("段落復元", systemImage: "text.alignleft") }.disabled(model.isBusy || model.project.pages.isEmpty).help("画像とOCR結果から段落・字下げを復元")
+                Menu {
+                    Button("選択ページを再判定") { model.reassessExisting(selectedOnly: true) }.disabled(model.selectedID == nil)
+                    Button("未校正ページを一括再判定") { model.reassessExisting(selectedOnly: false) }
+                } label: { Label("画像と柱を再判定", systemImage: "text.viewfinder") }.disabled(model.isBusy || model.project.pages.isEmpty).help("画像の種別と柱・ページ番号の根拠を再解析")
                 Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.isBusy || model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
                 Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.disabled(model.isBusy).help("書籍全体を検索・置換")
                 Button("設定", systemImage: "gear") { showSettings = true }.disabled(model.isBusy).help("書籍とOCRの設定")
@@ -154,6 +158,9 @@ struct ContentView: View {
                     }
                 }.disabled(model.isBusy)
             }.padding(8)
+                .onChange(of: page.crop) { _, _ in model.reassessPageEvidence() }
+                .onChange(of: page.rotation) { _, _ in model.reassessPageEvidence() }
+                .onChange(of: page.deskewAngle) { _, _ in model.reassessPageEvidence() }
         } else {
             ContentUnavailableView {
                 Label("画像を追加して始める", systemImage: "photo.on.rectangle")
