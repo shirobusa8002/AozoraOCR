@@ -98,9 +98,12 @@ final class RuntimeUpdateViewModel: ObservableObject {
                 }
             }
             defer { monitor.cancel(); self.regressionProgress = "" }
-            let result = try await self.manager.validate(id: id, config: config, settings: settings)
-            self.validationStatus = result.status
-            self.operationMessage = "検証結果: \(result.status.rawValue)\n\(result.failures.joined(separator: "\n"))\n報告: \(result.reportDirectory ?? "")"
+            self.validationStatus = .running
+            do {
+                let result = try await self.manager.validate(id: id, config: config, settings: settings)
+                self.validationStatus = result.status
+                self.operationMessage = "検証結果: \(result.status.rawValue)\n\(result.failures.joined(separator: "\n"))\n報告: \(result.reportDirectory ?? "")"
+            } catch { self.validationStatus = .failed; throw error }
         }
     }
     func activate(project: ProjectViewModel, rollback: Bool = false, bundled: Bool = false) {

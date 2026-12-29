@@ -33,6 +33,20 @@ final class AozoraOCRUITests: XCTestCase {
         XCTAssertTrue(app.buttons["モデルを読み込む"].exists)
         app.buttons["閉じる"].click()
     }
+    func testRuntimeUpdateAndRecoveryControlsAreAvailableOffline() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 10))
+        app.buttons["設定"].click()
+        XCTAssertTrue(app.staticTexts["runtime.current"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(app.staticTexts["runtime.current"]).contains("b13743"))
+        XCTAssertTrue(app.buttons["runtime.check"].exists)
+        XCTAssertTrue(app.popUpButtons["runtime.candidate"].exists)
+        XCTAssertTrue(app.buttons["runtime.validate"].exists)
+        XCTAssertTrue(app.buttons["同梱版へ復旧"].exists)
+        XCTAssertTrue(app.staticTexts["runtime.validation"].exists)
+        XCTAssertFalse(app.buttons["以前の版に戻す"].isEnabled)
+    }
     func testReviewNavigationShortcutsMenuAndReasons() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-review-fixture"]
