@@ -35,6 +35,8 @@ struct ImageProcessor: Sendable {
                 p.layoutRegions = regions.compactMap { region in
                     let intersection = region.rect.intersection(crop)
                     guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return nil }
+                    // An upper candidate cut by the gutter cannot safely be linked to text.
+                    if region.kind == "topCandidate" && intersection != region.rect { return nil }
                     return LayoutRegion(rect: intersection, kind: region.kind, needsReview: region.needsReview)
                 }
                 p.deskewAngle = detectedSkew
@@ -64,9 +66,23 @@ struct ImageProcessor: Sendable {
             if rows[y] <= 1, let top = start {
                 let end = y
                 if end - top >= 2, y + 4 < rows.count, rows[y..<min(y + 4, rows.count)].allSatisfy({ $0 <= 1 }) {
-                    var minX = w, maxX = 0
-                    for yy in top..<end { for x in 0..<w where pixels[yy * w + x] < 180 { minX = min(minX, x); maxX = max(maxX, x) } }
-                    if minX < maxX { regions.append(LayoutRegion(rect: CGRect(x: CGFloat(minX) / CGFloat(w), y: CGFloat(top) / CGFloat(h), width: CGFloat(maxX - minX + 1) / CGFloat(w), height: CGFloat(end - top) / CGFloat(h)), kind: "topCandidate", needsReview: true)) }
+                    // A page number and a title can share the same horizontal band.
+                    // Separate distant ink groups instead of attributing both to one box.
+                    let inkByX = (0..<w).map { x in (top..<end).reduce(0) { $0 + (pixels[$1 * w + x] < 180 ? 1 : 0) } }
+                    let activeX = inkByX.indices.filter { inkByX[$0] > 0 }
+                    let maxGap = max(2, w / 35)
+                    if var left = activeX.first {
+                        var right = left
+                        func appendGroup(_ l: Int, _ r: Int) {
+                            guard r > l else { return }
+                            regions.append(LayoutRegion(rect: CGRect(x: CGFloat(l) / CGFloat(w), y: CGFloat(top) / CGFloat(h), width: CGFloat(r - l + 1) / CGFloat(w), height: CGFloat(end - top) / CGFloat(h)), kind: "topCandidate", needsReview: true))
+                        }
+                        for x in activeX.dropFirst() {
+                            if x - right > maxGap { appendGroup(left, right); left = x }
+                            right = x
+                        }
+                        appendGroup(left, right)
+                    }
                 }
                 start = nil
             }
