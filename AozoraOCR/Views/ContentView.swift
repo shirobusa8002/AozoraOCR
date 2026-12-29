@@ -69,15 +69,33 @@ struct ContentView: View {
         VStack(alignment: .leading) {
             Text("ページ一覧  \(model.project.pages.count)").font(.headline)
             Picker("絞り込み", selection: $model.filter) { ForEach(ProjectViewModel.PageFilter.allCases) { Text($0.rawValue).tag($0) } }
-            List(selection: $model.selectedID) {
-                ForEach(model.filteredPages) { page in
-                    HStack {
-                        Thumbnail(url: page.sourceURL)
-                        VStack(alignment: .leading) {
-                            Text(page.sourceURL.lastPathComponent).lineLimit(1)
-                            Text("\(page.side == .right ? "右" : page.side == .left ? "左" : "単")  \(status(page))").font(.caption).foregroundStyle(page.needsReview ? .orange : .secondary)
-                        }
-                    }.tag(page.id)
+            HStack {
+                Text("要確認 \(model.reviewCount) 件").accessibilityIdentifier("review.count")
+                Spacer()
+                Button("前", systemImage: "chevron.left") { model.navigateReview(.previous) }
+                    .labelStyle(.iconOnly).accessibilityLabel("前の要確認ページ").accessibilityIdentifier("review.previous")
+                    .disabled(!model.canNavigateReview(.previous)).help("前の要確認ページ（⌥⌘←）。先頭から末尾へ折り返します。")
+                Button("次", systemImage: "chevron.right") { model.navigateReview(.next) }
+                    .labelStyle(.iconOnly).accessibilityLabel("次の要確認ページ").accessibilityIdentifier("review.next")
+                    .disabled(!model.canNavigateReview(.next)).help("次の要確認ページ（⌥⌘→）。末尾から先頭へ折り返します。")
+            }
+            ScrollViewReader { proxy in
+                List(selection: $model.selectedID) {
+                    ForEach(model.filteredPages) { page in
+                        HStack {
+                            Thumbnail(url: page.sourceURL)
+                            VStack(alignment: .leading) {
+                                Text(page.sourceURL.lastPathComponent).lineLimit(1)
+                                Text("\(page.side == .right ? "右" : page.side == .left ? "左" : "単")  \(status(page))").font(.caption).foregroundStyle(page.isReviewTarget ? .orange : .secondary)
+                            }
+                        }.tag(page.id).id(page.id).accessibilityIdentifier("page-row-\(page.order)")
+                    }
+                }
+                .onChange(of: model.selectedID) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .center) }
+                }
+                .onChange(of: model.filteredPages.map(\.id)) { _, _ in
+                    if let id = model.selectedID { proxy.scrollTo(id, anchor: .center) }
                 }
             }
             HStack {
@@ -88,15 +106,21 @@ struct ContentView: View {
         }.padding(8)
     }
     private func status(_ page: OCRPage) -> String {
-        if page.status == .excluded { return "除外" }
-        if page.needsReview { return "⚠ 要確認" }
-        switch page.status { case .pending: return "未処理"; case .processing: return "処理中"; case .completed: return "完了"; case .failed: return "エラー"; case .excluded: return "除外" }
+        switch page.status {
+        case .excluded: return "除外"
+        case .pending: return "未処理"
+        case .processing: return "処理中"
+        case .failed: return page.isReviewTarget ? "エラー・要確認" : "エラー"
+        case .completed:
+            if page.isReviewTarget { return "⚠ 要確認" }
+            return page.reviewConfirmed ? "確認済み" : "完了"
+        }
     }
     @ViewBuilder private var imagePane: some View {
         if let index = model.selectedIndex {
             let page = model.project.pages[index]
             VStack {
-                Text(page.sourceURL.lastPathComponent).font(.headline)
+                Text(page.sourceURL.lastPathComponent).font(.headline).accessibilityIdentifier("selected.page.name")
                 HStack {
                     let effective = page.pageTypeOverride ?? page.suggestedPageType ?? page.result?.pageType ?? .unknown
                     Text("種別: \(pageTypeName(effective))").font(.caption)
@@ -161,6 +185,7 @@ struct ContentView: View {
                 .onChange(of: page.crop) { _, _ in model.reassessPageEvidence() }
                 .onChange(of: page.rotation) { _, _ in model.reassessPageEvidence() }
                 .onChange(of: page.deskewAngle) { _, _ in model.reassessPageEvidence() }
+                .id(page.id)
         } else {
             ContentUnavailableView {
                 Label("画像を追加して始める", systemImage: "photo.on.rectangle")
@@ -222,11 +247,26 @@ struct ContentView: View {
                         }.disabled(model.isBusy)
                     }
                 }
-                if model.project.pages[index].reviewReasons.contains("paragraph") { Text("段落・字下げの復元を確認してください。原稿画像を開けない場合もあります。").font(.caption).foregroundStyle(.orange) }
+                let selectedPage = model.project.pages[index]
+                if selectedPage.isReviewTarget {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("確認が必要な理由と次の操作").font(.headline)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(Array(selectedPage.reviewMessages.enumerated()), id: \.offset) { offset, message in
+                                    Text("• " + message).frame(maxWidth: .infinity, alignment: .leading)
+                                        .accessibilityIdentifier("review.reason.\(offset)")
+                                }
+                            }
+                        }.frame(maxHeight: 120)
+                    }.font(.caption).foregroundStyle(.orange)
+                }
                 if let message = model.project.pages[index].errorMessage { Text(message).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
                 HStack {
                     Button("再OCR") { model.retrySelected(); model.start(only: model.selectedID) }
-                    Button("確認済みにする") { model.project.pages[index].needsReview = false; model.project.pages[index].reviewConfirmed = true }
+                    Button("確認済みにする") { model.confirmSelected() }
+                        .accessibilityIdentifier("review.confirm")
+                        .disabled(!model.canConfirmSelected)
                 }.disabled(model.isBusy)
             }.padding(8)
         } else { ContentUnavailableView("OCR結果", systemImage: "text.page", description: Text("画像を追加してページを選択してください。")) .frame(maxWidth: .infinity, maxHeight: .infinity) }
