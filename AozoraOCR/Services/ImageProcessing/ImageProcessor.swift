@@ -110,7 +110,7 @@ struct ImageProcessor: Sendable {
         }) else { return nil }
         return CGFloat((best.lowerBound + best.upperBound) / 2) / CGFloat(w)
     }
-    func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
+    func prepareCGImage(page: OCRPage, settings: OCRSettings) throws -> CGImage {
         try autoreleasepool {
         var stale = false
         let resolved = page.bookmark.flatMap { try? URL(resolvingBookmarkData: $0, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) } ?? page.sourceURL
@@ -128,9 +128,14 @@ struct ImageProcessor: Sendable {
             guard let rotated = Self.imageContext.createCGImage(transformed, from: transformed.extent.integral) else { throw ImageProcessingError.invalidImage }
             rendered = rotated
         }
-        let bitmap = NSBitmapImageRep(cgImage: rendered)
-        guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { throw ImageProcessingError.invalidImage }
-        return data
+        return rendered
+        }
+    }
+    func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
+        try autoreleasepool {
+            let bitmap = NSBitmapImageRep(cgImage: try prepareCGImage(page: page, settings: settings))
+            guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { throw ImageProcessingError.invalidImage }
+            return data
         }
     }
 }
