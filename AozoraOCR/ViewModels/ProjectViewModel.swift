@@ -131,7 +131,7 @@ final class ProjectViewModel: ObservableObject {
                     return imported
                 }.value
                 guard project.id == projectID else { return }
-                for i in added.indices { added[i].order = project.pages.count + i; if added[i].needsReview && !added[i].reviewReasons.contains("image") { added[i].reviewReasons.append("image") } }
+                for i in added.indices { added[i].order = project.pages.count + i; if added[i].needsReview && added[i].reviewReasons.isEmpty { added[i].reviewReasons.append("image") } }
                 project.pages.append(contentsOf: added)
                 if selectedID == nil { selectedID = added.first?.id }
                 scheduleSave()
@@ -168,7 +168,9 @@ final class ProjectViewModel: ObservableObject {
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 var reconstruction: ParagraphReconstruction?
                 var reconstructionError: Error?
-                if let result = response.result, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed {
+                if let result = response.result, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed,
+                   project.pages[i].pageTypeOverride != .cover, project.pages[i].pageTypeOverride != .frontispiece,
+                   (project.pages[i].pageTypeOverride != nil || (project.pages[i].suggestedPageType != .cover && project.pages[i].suggestedPageType != .frontispiece)) {
                     var candidate = project.pages[i]; candidate.result = result
                     let input = candidate
                     let worker = reconstruct
@@ -177,11 +179,16 @@ final class ProjectViewModel: ObservableObject {
                 }
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 if let result = response.result {
-                    project.pages[i].result = reconstruction?.result ?? result
+                    let old = project.pages[i].result
+                    let oldCandidates = Set((old?.runningHeaders ?? []) + [old?.pageNumber].compactMap { $0 })
+                    let manualHeld = project.pages[i].heldTexts.filter { !oldCandidates.contains($0) }
+                    let decisions = Set(manualHeld + project.pages[i].restoredTexts + project.pages[i].excludedTexts)
+                    var updated = reconstruction?.result ?? result
+                    updated.runningHeaders.removeAll { decisions.contains($0) }
+                    if let number = updated.pageNumber, decisions.contains(number) { updated.pageNumber = nil }
+                    project.pages[i].result = updated
                     project.pages[i].isProofread = false
-                    project.pages[i].restoredTexts = []
-                    project.pages[i].heldTexts = []
-                    project.pages[i].excludedTexts = []
+                    project.pages[i].heldTexts = manualHeld
                     project.pages[i].reviewReasons.removeAll { $0 == "model" || $0 == "response" }
                 }
                 if let reconstruction {
@@ -254,9 +261,9 @@ final class ProjectViewModel: ObservableObject {
         project.pages[i].reviewConfirmed = false
         project.pages[i].reviewReasons.removeAll { $0 == "pageType" }
         let effective = type ?? project.pages[i].suggestedPageType ?? project.pages[i].result?.pageType
-        if effective == .cover || effective == .frontispiece { project.pages[i].reviewReasons.append("pageType") }
+        if type == nil && (effective == .cover || effective == .frontispiece) { project.pages[i].reviewReasons.append("pageType") }
+        project.pages[i].needsReview = !project.pages[i].reviewReasons.isEmpty
         if project.pages[i].result != nil { PageReview.assess(&project.pages) }
-        else { project.pages[i].needsReview = !project.pages[i].reviewReasons.isEmpty }
         scheduleSave()
     }
     func classifyCandidate(_ text: String, as disposition: String) {
@@ -272,8 +279,9 @@ final class ProjectViewModel: ObservableObject {
         default: project.pages[i].excludedTexts.append(text)
         }
         project.pages[i].reviewConfirmed = false
-        project.pages[i].reviewReasons.removeAll { $0 == "manualFurniture" }
-        if !project.pages[i].heldTexts.isEmpty { project.pages[i].reviewReasons.append("manualFurniture") }
+        project.pages[i].reviewReasons.removeAll { $0 == "furniture" || $0 == "manualFurniture" }
+        if !project.pages[i].heldTexts.isEmpty { project.pages[i].reviewReasons.append("furniture") }
+        project.pages[i].needsReview = !project.pages[i].reviewReasons.isEmpty
         PageReview.assess(&project.pages)
         scheduleSave()
     }
