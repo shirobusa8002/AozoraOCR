@@ -11,6 +11,7 @@ struct SettingsView: View {
                 Picker("推論方式", selection: $model.project.settings.backend) {
                     ForEach(InferenceBackend.allCases, id: \.self) { backend in Text(backend.title).tag(backend) }
                 }
+                .accessibilityIdentifier("inference.backend")
                 if model.project.settings.backend == .embedded {
                     LabeledContent("モデル本体") {
                         Text(model.localModels.modelPath.isEmpty ? "未指定" : URL(fileURLWithPath: model.localModels.modelPath).lastPathComponent)
@@ -26,10 +27,10 @@ struct SettingsView: View {
                     HStack {
                         Button("モデルを読み込む") { model.checkConnection() }
                         Button("モデルを解放") { model.releaseLocalModel() }
-                        Text(model.engineState.rawValue)
+                        Text(model.engineState.rawValue).accessibilityIdentifier("inference.state")
                     }
                 } else {
-                    TextField("ローカルサーバーURL", text: $model.project.settings.endpoint)
+                    TextField("ローカルサーバーURL", text: $model.project.settings.endpoint).accessibilityIdentifier("inference.endpoint")
                     TextField("モデルID", text: $model.project.settings.model)
                     HStack { Button("接続確認") { model.checkConnection() }; Text(model.connection) }
                 }

@@ -46,6 +46,25 @@ struct LocalInferenceTests {
         #expect(settings.backend == .embedded)
         #expect(try JSONDecoder().decode(OCRSettings.self, from: JSONEncoder().encode(settings)) == settings)
     }
+    @Test func legacyProjectPreservesOCRAndProofreading() throws {
+        var project = BookProject(title: "保存済み書籍", author: "著者")
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/legacy.jpg"), order: 0)
+        page.result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "校正済みの｜星《ほし》")])
+        page.status = .completed; page.isProofread = true; page.reviewConfirmed = true
+        project.pages = [page]
+        let data = try JSONEncoder().encode(project)
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var settings = try #require(json["settings"] as? [String: Any])
+        settings.removeValue(forKey: "backend"); json["settings"] = settings
+        let loaded = try JSONDecoder().decode(BookProject.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(loaded.settings.backend == .external)
+        #expect(loaded.pages == project.pages)
+        #expect(loaded.title == project.title)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aozoraocr")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try ProjectStore(url: url, create: true).save(loaded)
+        #expect(try ProjectStore(url: url).load(BookProject.self) == loaded)
+    }
     @Test func modelPreferencesRoundTripAndInvalidGGUFRejected() throws {
         let fixture = try InferenceFixture(); defer { fixture.remove() }
         let suite = "InferenceTests." + UUID().uuidString
@@ -88,6 +107,25 @@ struct LocalInferenceTests {
         catch { Issue.record("Unexpected error: \(error)") }
         await engine.stop()
         #expect(await engine.currentState() == .stopped)
+    }
+    @Test func bindConflictRetriesWithNewProcess() async throws {
+        let fixture = try InferenceFixture()
+        defer { fixture.remove() }
+        let marker = fixture.directory.appendingPathComponent("second-start")
+        let ready = fixture.directory.appendingPathComponent("ready")
+        let body = "#!/bin/sh\ncd \"" + fixture.directory.path + "\"\nif [ ! -f second-start ]; then touch second-start; echo 'Address already in use' >&2; exit 1; fi\ntouch ready\nexec /bin/sleep 60\n"
+        try Data(body.utf8).write(to: fixture.directory.appendingPathComponent("llama-server"))
+        let engine = LocalInferenceEngine(runtimeDirectory: fixture.directory, probe: { request in
+            guard FileManager.default.fileExists(atPath: ready.path) else { throw URLError(.cannotConnectToHost) }
+            if request.url?.path == "/v1/models" { return Data("{\"data\":[{\"id\":\"aozora-muse-glimmer\"}]}".utf8) }
+            return Data("{}".utf8)
+        })
+        do {
+            _ = try await engine.ensureReady(configuration: fixture.config)
+            #expect(FileManager.default.fileExists(atPath: marker.path))
+            #expect(await engine.currentState() == .ready)
+        } catch { await engine.stop(); throw error }
+        await engine.stop()
     }
     @Test func processFailureAndMissingModelAreReported() async throws {
         let fixture = try InferenceFixture(script: "echo 'unsupported model architecture' >&2; exit 1")

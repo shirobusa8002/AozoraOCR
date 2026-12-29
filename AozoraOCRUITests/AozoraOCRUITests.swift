@@ -14,6 +14,25 @@ final class AozoraOCRUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
     }
+    func testInferenceSettingsSwitchWithoutLoadingModel() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 10))
+        app.buttons["設定"].click()
+        let backend = app.popUpButtons["inference.backend"]
+        XCTAssertTrue(backend.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["モデルを読み込む"].exists)
+        XCTAssertTrue(app.buttons["モデルを解放"].exists)
+        XCTAssertEqual(text(app.staticTexts["inference.state"]), "停止中")
+        backend.click()
+        app.menuItems["外部サーバー"].click()
+        XCTAssertTrue(app.textFields["inference.endpoint"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["接続確認"].exists)
+        backend.click()
+        app.menuItems["内蔵推論"].click()
+        XCTAssertTrue(app.buttons["モデルを読み込む"].exists)
+        app.buttons["閉じる"].click()
+    }
     func testReviewNavigationShortcutsMenuAndReasons() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-review-fixture"]

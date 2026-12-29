@@ -32,6 +32,19 @@ struct QueueTests {
         #expect(model.project.pages[2].status == .pending)
         #expect(try ProjectStore(url: url).load(BookProject.self).pages[299].status == .completed)
     }
+    @Test func localStartupFailureLeavesPagePendingAndCanResume() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aozoraocr")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var project = BookProject()
+        project.pages = [OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/local.jpg"), order: 0)]
+        try ProjectStore(url: url, create: true).save(project)
+        let model = ProjectViewModel(recognize: { _, _ in throw LocalInferenceError.startup("out of memory") })
+        model.open(url); model.start()
+        while model.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.project.pages[0].status == .pending)
+        #expect(model.error?.contains("out of memory") == true)
+        #expect(try ProjectStore(url: url).load(BookProject.self).pages[0].status == .pending)
+    }
     @Test func failedReOCRPreservesEditedText() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aozoraocr")
         defer { try? FileManager.default.removeItem(at: url) }
