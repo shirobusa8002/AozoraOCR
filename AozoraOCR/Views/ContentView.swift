@@ -78,12 +78,13 @@ struct ContentView: View {
             }
             HStack {
                 Button("↑") { model.moveSelected(-1) }.disabled(model.selectedIndex == nil).help("選択ページを上へ移動"); Button("↓") { model.moveSelected(1) }.disabled(model.selectedIndex == nil).help("選択ページを下へ移動")
-                Button("除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }.disabled(model.selectedIndex == nil)
+                Button(model.selectedIndex.map { model.project.pages[$0].status == .excluded } == true ? "再包含" : "出力から除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }.disabled(model.selectedIndex == nil).help("ページをOCRと書き出しから除外、または再包含")
                 Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
             }.disabled(model.isBusy)
         }.padding(8)
     }
     private func status(_ page: OCRPage) -> String {
+        if page.status == .excluded { return "除外" }
         if page.needsReview { return "⚠ 要確認" }
         switch page.status { case .pending: return "未処理"; case .processing: return "処理中"; case .completed: return "完了"; case .failed: return "エラー"; case .excluded: return "除外" }
     }
@@ -92,6 +93,15 @@ struct ContentView: View {
             let page = model.project.pages[index]
             VStack {
                 Text(page.sourceURL.lastPathComponent).font(.headline)
+                HStack {
+                    let effective = page.pageTypeOverride ?? page.suggestedPageType ?? page.result?.pageType ?? .unknown
+                    Text("種別: \(pageTypeName(effective))").font(.caption)
+                    if page.pageTypeOverride == nil && page.suggestedPageType != nil { Text("画像からの候補・要確認").font(.caption).foregroundStyle(.orange) }
+                    Picker("種別を訂正", selection: Binding<PageType?>(get: { model.project.pages[index].pageTypeOverride }, set: { model.setPageType($0) })) {
+                        Text("自動判定").tag(Optional<PageType>.none)
+                        ForEach([PageType.body, .chapter, .illustration, .blank, .cover, .frontispiece, .unknown], id: \.rawValue) { type in Text(pageTypeName(type)).tag(Optional(type)) }
+                    }.frame(maxWidth: 190).disabled(model.isBusy)
+                }
                 GeometryReader { geometry in
                     ScrollView([.horizontal, .vertical]) {
                         if let image = NSImage(contentsOf: page.sourceURL) {
@@ -190,10 +200,13 @@ struct ContentView: View {
                         Toggle("次ページへ続く", isOn: Binding(get: { model.project.pages[index].result?.continuesToNextPage ?? false }, set: { model.project.pages[index].result?.continuesToNextPage = $0; model.project.pages[index].isProofread = true }))
                     }.disabled(model.isBusy)
                     if !result.uncertainTexts.isEmpty { Text("判読要確認: " + result.uncertainTexts.joined(separator: "、")).foregroundStyle(.orange) }
+                    let imageCandidates = model.project.pages[index].layoutRegions.filter { $0.kind == "topCandidate" }.compactMap(\.text)
+                    if !imageCandidates.isEmpty { Text("画像上部の認識: " + imageCandidates.joined(separator: " / ")).font(.caption).textSelection(.enabled) }
                     let candidates = Array(Set([result.pageNumber].compactMap { $0 } + result.runningHeaders + model.project.pages[index].heldTexts + model.project.pages[index].restoredTexts + model.project.pages[index].excludedTexts)).sorted()
                     ForEach(candidates, id: \.self) { candidate in
                         HStack {
                             Text(candidate).lineLimit(1)
+                            Text(imageCandidates.contains(candidate) ? "画像と一致" : "画像の対応未確認").font(.caption2).foregroundStyle(.secondary)
                             Spacer()
                             Text(model.project.pages[index].restoredTexts.contains(candidate) ? "復元" : model.project.pages[index].excludedTexts.contains(candidate) ? "除外" : model.project.pages[index].heldTexts.contains(candidate) ? "保留" : "自動除外").font(.caption)
                             Menu("変更") {
@@ -210,6 +223,11 @@ struct ContentView: View {
                 }.disabled(model.isBusy)
             }.padding(8)
         } else { ContentUnavailableView("OCR結果", systemImage: "text.page", description: Text("画像を追加してページを選択してください。")) .frame(maxWidth: .infinity, maxHeight: .infinity) }
+    }
+    private func pageTypeName(_ type: PageType) -> String {
+        switch type {
+        case .body: "本文"; case .chapter: "章扉"; case .illustration: "挿絵"; case .blank: "白紙"; case .cover: "カバー"; case .frontispiece: "口絵"; case .unknown: "未判定"
+        }
     }
     private func export() {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.prompt = "書き出し"
