@@ -21,6 +21,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
 struct LMStudioClient: Sendable {
+    /// A single isolated session allows local HTTP connections to be reused across pages.
+    static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0]
+        return URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+    }()
     /// An injected transport enables deterministic local tests without changing endpoint validation.
     var transport: (@Sendable (URLRequest) async throws -> Data)? = nil
     private func endpoint(_ settings: OCRSettings, path: String) throws -> URL {
@@ -31,13 +37,8 @@ struct LMStudioClient: Sendable {
     }
     private func request(_ request: URLRequest) async throws -> Data {
         if let transport { return try await transport(request) }
-        let configuration = URLSessionConfiguration.ephemeral
-        // Never send page images through a system-configured proxy.
-        configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0, "SOCKSEnable": 0]
-        let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await Self.defaultSession.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw LMStudioError.invalidResponse }
             guard (200..<300).contains(http.statusCode) else { throw LMStudioError.server("HTTP \(http.statusCode): \(String(data: data.prefix(500), encoding: .utf8) ?? "")") }
             return data
@@ -52,7 +53,6 @@ struct LMStudioClient: Sendable {
         return try JSONDecoder().decode(Models.self, from: await request(req)).data.map(\.id)
     }
     func recognize(page: OCRPage, settings: OCRSettings) async throws -> OCRResponse {
-        let image = try ImageProcessor().prepareImage(page: page, settings: settings)
         let url = try endpoint(settings, path: "v1/chat/completions")
         let prompt = """
         あなたは日本語縦書き書籍のOCRです。右列から左列、各列は上から下に、画像の文字を忠実に転写してください。要約、校正、補完、創作は禁止。段落と全角空白、会話、句読点を保持。ルビは｜親文字《よみ》とし重複させない。認識した傍点は 奇跡［＃「奇跡」に傍点］ の形式で記録。ページ番号と反復する柱は本文と分け、章見出しは保持。挿絵を説明しない。不明な文字は推測しない。JSONのみを返す。形式: {"pageType":"body|chapter|illustration|blank|unknown","pageNumber":null,"runningHeaders":[],"blocks":[{"type":"paragraph|dialogue|heading|subheading","text":"..."}],"continuesFromPreviousPage":false,"continuesToNextPage":false,"uncertainTexts":[]}
@@ -60,8 +60,20 @@ struct LMStudioClient: Sendable {
         let stringArray: [String: Any] = ["type": "array", "items": ["type": "string"]]
         let block: [String: Any] = ["type": "object", "properties": ["type": ["type": "string", "enum": ["paragraph", "dialogue", "heading", "subheading"]], "text": ["type": "string"]], "required": ["type", "text"], "additionalProperties": false]
         let schema: [String: Any] = ["type": "object", "properties": ["pageType": ["type": "string", "enum": ["body", "chapter", "illustration", "blank", "unknown"]], "pageNumber": ["type": ["string", "null"]], "runningHeaders": stringArray, "blocks": ["type": "array", "items": block], "continuesFromPreviousPage": ["type": "boolean"], "continuesToNextPage": ["type": "boolean"], "uncertainTexts": stringArray], "required": ["pageType", "pageNumber", "runningHeaders", "blocks", "continuesFromPreviousPage", "continuesToNextPage", "uncertainTexts"], "additionalProperties": false]
-        let body: [String: Any] = ["model": settings.model, "temperature": settings.temperature, "max_tokens": settings.maxTokens, "stream": false, "reasoning_effort": "low", "response_format": ["type": "json_schema", "json_schema": ["name": "page", "strict": true, "schema": schema]], "messages": [["role": "system", "content": "Reasoning strength: 8."], ["role": "user", "content": [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image.base64EncodedString())"]]]]]]
-        var req = URLRequest(url: url); req.httpMethod = "POST"; req.timeoutInterval = settings.timeout; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Encode small JSON metadata first, then insert base64 bytes directly into its string.
+        // This avoids keeping a JPEG, base64 String and a second JSON-sized buffer alive together.
+        let payload: Data = try autoreleasepool {
+            let marker = "IMAGE_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let body: [String: Any] = ["model": settings.model, "temperature": settings.temperature, "max_tokens": settings.maxTokens, "stream": false, "reasoning_effort": "low", "response_format": ["type": "json_schema", "json_schema": ["name": "page", "strict": true, "schema": schema]], "messages": [["role": "system", "content": "Reasoning strength: 8."], ["role": "user", "content": [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + marker]]]]]]
+            let template = try JSONSerialization.data(withJSONObject: body)
+            guard let range = template.range(of: Data(marker.utf8)) else { throw LMStudioError.invalidResponse }
+            let image = try ImageProcessor().prepareImage(page: page, settings: settings)
+            let encoded = image.base64EncodedData()
+            var data = Data(capacity: template.count - range.count + encoded.count)
+            data.append(template[..<range.lowerBound]); data.append(encoded); data.append(template[range.upperBound...])
+            return data
+        }
+        var req = URLRequest(url: url); req.httpMethod = "POST"; req.timeoutInterval = settings.timeout; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = payload
         struct Completion: Decodable { struct Choice: Decodable { struct Message: Decodable { let content: String? }; let message: Message; let finish_reason: String? }; let choices: [Choice] }
         var raw = ""
         for _ in 0...max(0, min(settings.retries, 5)) {
