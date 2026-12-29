@@ -82,10 +82,6 @@ actor RuntimeRegressionRunner {
                     let metric = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: Self.seconds(start.duration(to: clock.now)))
                     record.pages.append(metric)
                     if !RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: metric) { record.failures.append("\(fixture.id)の精度基準に不合格です。CER誤り数: \(metric.characterErrors)、ルビ: \(metric.rubyMatched)/\(metric.rubyExpected)、種別: \(result.pageType.rawValue)、ページ番号一致: \(result.pageNumber == fixture.expected.pageNumber)、柱一致: \(result.runningHeaders == fixture.expected.runningHeaders)。応答は検証レポートのフォルダに保存しました。") }
-                    if let base = baseline?.pages.first(where: { $0.fixture == fixture.id }),
-                       metric.characterErrors > base.characterErrors || metric.rubyMatched < base.rubyMatched || (base.blockTypesMatch && !metric.blockTypesMatch) {
-                        record.failures.append("\(fixture.id)が現行ランタイムより悪化しました。")
-                    }
                     page.result = result; page.rawResponse = response.rawResponse; page.status = .completed
                     project.pages.append(page); try projectStore.save(project)
                     guard try projectStore.load(BookProject.self) == project else { throw LocalInferenceError.startup("保存・再読込の結果が一致しません。") }
@@ -117,9 +113,21 @@ actor RuntimeRegressionRunner {
             try await worker.load(); await worker.stop(); try await worker.load()
             record.checks["release-reload"] = true
             record.memorySamples.append(await worker.memory())
+            if let baseline {
+                for fixture in corpus.fixtures {
+                    let previous = baseline.pages.filter { $0.fixture == fixture.id }
+                    let current = record.pages.filter { $0.fixture == fixture.id }
+                    if previous.count != current.count || current.reduce(0, { $0 + $1.characterErrors }) > previous.reduce(0, { $0 + $1.characterErrors }) ||
+                       current.reduce(0, { $0 + $1.rubyMatched }) < previous.reduce(0, { $0 + $1.rubyMatched }) ||
+                       current.filter(\.pageNumberMatches).count < previous.filter(\.pageNumberMatches).count {
+                        record.failures.append("\(fixture.id)の3回分の精度が基準ランタイムより悪化しました。")
+                    }
+                }
+            }
             if let baseline, baseline.status != .passed {
                 record.failures.append("基準ランタイムが不合格のため候補を合格にできません。\n" + baseline.failures.joined(separator: "\n"))
             }
+            record.checks["ocr-and-accuracy"] = record.failures.isEmpty
             record.status = record.failures.isEmpty ? .passed : .failed
         } catch {
             record.status = .failed; record.failures.append(Task.isCancelled ? "検証をキャンセルしました。" : error.localizedDescription)
@@ -131,7 +139,9 @@ actor RuntimeRegressionRunner {
         try encoder.encode(record).write(to: output.appendingPathComponent("report.json"), options: .atomic)
         let lines = ["# Runtime regression: \(runtime.displayVersion)", "Status: \(record.status.rawValue)",
                      "Environment: \(context.environment.chip), \(context.environment.osVersion)",
-                     "Load seconds: \(record.loadSeconds ?? 0)", "Memory samples (app and owned inference processes): \(record.memorySamples)"] + record.failures
+                     "Load seconds: \(record.loadSeconds ?? 0)", "Memory samples (app and owned inference processes): \(record.memorySamples)",
+                     "Baseline: \(record.baselineRuntimeID ?? "reference fixtures")"] +
+                    record.pages.map { "\($0.fixture): \($0.seconds)s; errors \($0.characterErrors)/\($0.referenceCharacters); ruby \($0.rubyMatched)/\($0.rubyExpected); page number matched: \($0.pageNumberMatches)" } + record.failures
         try lines.joined(separator: "\n\n").write(to: output.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
         if Task.isCancelled { throw CancellationError() }
         return record

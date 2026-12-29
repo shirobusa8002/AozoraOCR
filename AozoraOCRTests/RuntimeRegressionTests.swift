@@ -17,6 +17,15 @@ struct RuntimeRegressionTests {
         #expect(!RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: changed))
         #expect(try RuntimeRegressionCorpus.load().fingerprint == corpus.fingerprint)
     }
+    @Test func knownMissingPageNumberIsRecordedButWrongNumberIsRejected() throws {
+        let fixture = try #require(RuntimeRegressionCorpus.load().fixtures.first)
+        var result = fixture.expected; result.pageNumber = nil
+        let missing = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: 0)
+        #expect(!missing.pageNumberMatches)
+        #expect(RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: missing))
+        result.pageNumber = "129"
+        #expect(!RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: 0)))
+    }
     @Test func fixtureProjectsRoundTripWithoutChangingResults() throws {
         let corpus = try RuntimeRegressionCorpus.load()
         let fixture = corpus.fixtures[0]

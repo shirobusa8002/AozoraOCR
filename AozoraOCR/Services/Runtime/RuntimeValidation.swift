@@ -26,7 +26,7 @@ struct RuntimeEnvironment: Codable, Equatable, Sendable {
     }
 }
 struct RuntimeValidationContext: Codable, Equatable, Sendable {
-    static let procedureVersion = "1"
+    static let procedureVersion = "2"
     let runtimeFingerprint: String
     let modelSHA256: String
     let projectorSHA256: String
@@ -57,6 +57,7 @@ struct RuntimePageMetric: Codable, Equatable, Sendable {
     let rubyMatched: Int
     let rubyExpected: Int
     let blockTypesMatch: Bool
+    var pageNumberMatches: Bool = true
 }
 struct RuntimeValidationRecord: Codable, Equatable, Sendable {
     static let requiredChecks = ["load", "ocr-and-accuracy", "save-reload-export", "cancel", "timeout", "unexpected-exit", "release-reload"]

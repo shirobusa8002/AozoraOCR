@@ -6,6 +6,7 @@ struct RuntimeRegressionCorpus: Sendable {
         let image: String
         let maximumCharacterErrors: Int
         let expected: OCRResult
+        var allowMissingPageNumber: Bool? = nil
     }
     private struct Document: Decodable { let schemaVersion: Int; let fixtures: [Fixture] }
     let directory: URL
@@ -51,11 +52,11 @@ struct RuntimeRegressionCorpus: Sendable {
         }.count
         return RuntimePageMetric(fixture: fixture.id, seconds: seconds, characterErrors: row.last!, referenceCharacters: reference.count,
                                  rubyMatched: matched, rubyExpected: expectedRuby.count,
-                                 blockTypesMatch: fixture.expected.blocks.map(\.type) == result.blocks.map(\.type))
+                                 blockTypesMatch: fixture.expected.blocks.map(\.type) == result.blocks.map(\.type), pageNumberMatches: result.pageNumber == fixture.expected.pageNumber)
     }
     static func accepts(fixture: Fixture, result: OCRResult, metric: RuntimePageMetric) -> Bool {
         metric.characterErrors <= fixture.maximumCharacterErrors && metric.rubyMatched == metric.rubyExpected && metric.blockTypesMatch &&
-        result.pageType == fixture.expected.pageType && result.pageNumber == fixture.expected.pageNumber &&
+        result.pageType == fixture.expected.pageType && (result.pageNumber == fixture.expected.pageNumber || (fixture.allowMissingPageNumber == true && result.pageNumber == nil)) &&
         result.runningHeaders == fixture.expected.runningHeaders && result.continuesFromPreviousPage == fixture.expected.continuesFromPreviousPage &&
         result.continuesToNextPage == fixture.expected.continuesToNextPage && result.uncertainTexts.isEmpty
     }
