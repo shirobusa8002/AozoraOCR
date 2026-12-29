@@ -1,21 +1,31 @@
 # AozoraOCR
 
-macOS 15以降で、LM Studio上のMuse Glimmerを使って縦書きJPEG・PNGをOCRし、青空文庫形式とMarkdownに書き出すアプリです。画像とOCRはローカルで処理されます。接続先にはHTTPのlocalhostのみを指定できます。
+macOS 15以降で、Muse Glimmerを使って縦書きJPEG・PNGをOCRし、青空文庫形式とMarkdownに書き出すアプリです。llama.cppの推論エンジンを同梱し、LM Studioを起動せずアプリだけでOCRできます。画像とOCRはローカルで処理されます。LM Studioなどの外部サーバーへの接続も選択でき、接続先はHTTPのlocalhostに限定しています。
 
 ## ビルド
 
-XcodeとXcodeGenを用意し、リポジトリで次を実行してください。
+Xcode、XcodeGen、CMake 3.14以降を用意し、リポジトリで次を実行してください。初回ビルドでは固定したllama.cppソースを取得するためネット接続が必要です。モデルのダウンロードは行いません。
 
 ```sh
 xcodegen generate
 xcodebuild -project AozoraOCR.xcodeproj -scheme AozoraOCR -configuration Release build
 ```
 
-Xcodeで生成されたプロジェクトを開き、AozoraOCRスキームで実行することもできます。テストは同スキームのTestから実行できます。
+Xcodeで生成されたプロジェクトを開き、AozoraOCRスキームで実行することもできます。ビルド時に推論ランタイムを自動同梱します。CMakeをPATHに追加するか、`CMAKE=/absolute/path/to/cmake`を指定してください。ランタイムだけを先に作る場合は`Scripts/build_inference.sh`を実行します。
+
+llama.cppは公式b13743のコミット`7635c1fd4ea1183536bbefe7bf1f2d5aafafdad9`に固定し、アーカイブのSHA-256を検証します。Apple Silicon向けMetal版とIntel向けCPU版を別々にビルドしてUniversal化します。推論ライブラリとMetalリソースは実行ファイルに組み込み、配布先にCMakeやHomebrewは不要です。ライセンスと依存ライブラリの通知はアプリ内の`Contents/Resources/Inference/`に同梱します。
+
+単体・UIテストは次で実行できます。UIテストには署名済みアプリが必要です。
+
+```sh
+xcodebuild -project AozoraOCR.xcodeproj -scheme AozoraOCR \
+  -destination 'platform=macOS,arch=arm64' CODE_SIGN_IDENTITY=- test
+python3 Scripts/test_inference_supervisor.py
+```
 
 ## 配布用アプリの作成
 
-Xcode、XcodeGenとmacOS標準の開発ツールを用意し、リポジトリのルートで次を実行します。
+Xcode、XcodeGen、CMakeとmacOS標準の開発ツールを用意し、リポジトリのルートで次を実行します。
 
 ```sh
 Scripts/build_release.sh
@@ -36,14 +46,51 @@ Scripts/generate_icon.swift
 
 ## 使い方
 
-1. LM Studioでローカルサーバーを起動し、Vision対応のMuse Glimmer 1.5 30B UDをロードします。設定画面の接続確認で、指定したモデルIDが使えることを確認してください。
+1. 設定の推論方式を「内蔵推論」にし、モデル本体と画像認識用プロジェクターを確認します。既知の保存先から自動検出し、別の場所なら「選択…」で指定します。「モデルを読み込む」で事前確認でき、OCR開始時にも自動で読み込みます。LM Studioの起動は不要です。
 2. 「画像を追加」でJPEG・PNGまたはフォルダを選びます。ページは自然順に並び、見開きと判断された画像は右、左の順に追加されます。
 3. OCR開始時に保存先を選びます。`.aozoraocr`パッケージにページ情報と結果が保存されます。元画像は複製されないため、移動した場合は設定の「画像フォルダを再指定」を使ってください。
-4. OCR中の「一時停止」は現在のページを完了して止まり、「キャンセル」は現在のページを中断して未処理に戻します。完了したページは順次保存され、プロジェクトを開き直して残りを再開できます。切断時はLM Studioを復旧してから再開してください。
+4. OCR中の「一時停止」は現在のページを完了して止まり、「キャンセル」は現在のページを中断して未処理に戻します。完了したページは順次保存され、プロジェクトを開き直して残りを再開できます。推論エンジンの停止・接続エラー時は、設定とモデルを確認して再開してください。
 5. 原稿画像の上部にページ種別と画像からの候補が表示されます。カバー・口絵の候補は要確認で、OCRや書き出しから自動除外しません。種別の手動訂正とページの除外は別の操作です。「OCR・出力から除外」と「除外を解除」でページを管理できます。「画像と柱を再判定」は、既存プロジェクトの未校正・未確認ページについて画像領域と柱・ページ番号の根拠を再解析します。表示された画像上部の認識とOCR候補を確認し、候補ごとに保留・復元・除外を選べます。
 6. 新しいOCR結果には画像に基づく段落・字下げの復元が自動で適用されます。既存の結果には「段落復元」から選択ページまたは未校正ページ一括を選ぶと、モデルの再推論なしで適用できます。校正済み・確認済みページは対象外です。復元対象は本文ページで、見出しが混在するページなどは保守的に維持します。画像が開けない場合は元のOCR結果を保持します。既存のOCR段落境界を保護した箇所や、ページ間の継続判定を補正した箇所など、判断が不確かな場合は要確認とします。原稿と照合し、本文や「前ページから続く」「次ページへ続く」を修正してから確認済みにしてください。
 7. ページを選択して本文と表示された要確認の理由を原稿と照合し、必要に応じて除外候補を復元します。ページ一覧の前・次ボタン、または「校正」メニューの ⌥⌘← / ⌥⌘→ で要確認ページへ移動でき、両端では折り返します。「確認済みにする」は一括OCRから確認済みページを保護します。要確認の絞り込み中に確認すると次の対象を選択し、その他の表示では現在のページに留まります。「再OCR」は選択ページを再処理します。
 8. 「書き出し」でフォルダを選ぶとUTF-8のTXTとMarkdownを保存します。ルビと傍点の表示にはHTML対応のMarkdownビューアーが必要です。
+
+## 内蔵推論とモデル
+
+LM Studioでダウンロード済みの次の2ファイルを、そのまま読み込みます。
+
+- `Muse-Glimmer-1.5-30B-UD-IQ2_M.gguf`（約12.25GB）
+- `mmproj-Muse-Glimmer-1.5-30B-BF16.gguf`（約3.85GB）
+
+初回検出先は`~/.lmstudio/models/huihui-ai/Huihui-Muse-Glimmer-1.5-30B-abliterated-GGUF/`です。モデルは変換・複製せず、アプリやDMGにも含めません。参照先はMacごとのアプリ設定に保存し、移動した場合は再指定してください。LM Studioの内部ランタイムは使用しません。
+
+アプリ起動時にはモデルをロードしません。OCR完了後は次の処理に備えて保持し、設定の「モデルを解放」、参照ファイルや推論方式の変更、アプリ終了時に解放します。ロード中もキャンセルできます。OCRキャンセル時は実行中の推論を止めるため内蔵サーバーを終了し、次回OCRで再起動します。親アプリの異常終了時も監視プロセスが推論サーバーを回収します。
+
+内部通信は`127.0.0.1`の起動ごとに選ぶポートと認証トークンを使用します。コンテキスト8192・並列1・推論lowで起動し、ロード待ちは最大300秒です。モデル不一致・破損・メモリ不足などではエラーを表示し、別モデルや外部サーバーへ自動で切り替えません。診断ログは`~/Library/Logs/AozoraOCR/inference.log`に最大1MiBの末尾を保持します。
+
+従来のプロジェクトは「外部サーバー」として開き、接続先・モデルID・OCR結果・校正内容を引き継ぎます。設定で「内蔵推論」に切り替えれば、残りのページを内蔵エンジンで処理できます。新規プロジェクトは内蔵推論が標準です。
+
+外部接続を使う場合は、LM StudioなどでVision対応モデルをロードし、設定で「外部サーバー」を選んで接続確認します。既定の接続先は`http://127.0.0.1:1234`、モデルIDは`huihui-muse-glimmer-1.5-30b-abliterated`です。
+
+## 内蔵推論の検証
+
+Apple M5・メモリ24GBで、上記2ファイルと合成縦書き原稿を使い、画像長辺2560pxで測定しました。1回の測定で、モデル読み込み13.21秒、OCR43.90秒、推論サーバーのサンプリングRSS最大15,571,763,200 B、検証CLIのサンプリングRSS最大14,548,992 Bでした。アプリ全体の最大メモリを示す値ではありません。
+
+JSON解析と青空文庫TXT・Markdown出力に成功し、本文・会話・章見出し・柱・ページ番号128・ルビ1件を取得しました。従来と同じく本文の全角空白2文字が欠落しました。この結果は単一原稿の参考値で、実書籍全体の精度やIntel環境での性能を保証しません。
+
+再現手順は次のとおりです。`--repeat 3`を追加すると同じモデルを保持して同一原稿を3回処理し、ページごとのプロジェクト保存・再読込と書き出しも確認します。既存の書籍プロジェクトには書き込みません。
+
+```sh
+Scripts/build_inference.sh
+swift Scripts/generate_fixture.swift /tmp/aozora-fixture.jpg
+swiftc -O -parse-as-library AozoraOCR/Models/*.swift \
+  AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift \
+  AozoraOCR/Services/Export/*.swift AozoraOCR/Persistence/ProjectStore.swift \
+  Scripts/verify_ocr.swift -lsqlite3 -o /tmp/aozora-verify
+/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560 --output /tmp/aozora-verification
+```
+
+`--runtime /path/to/AozoraOCR.app/Contents/Resources/Inference`で配布アプリ内のランタイムも検証できます。`--external`を指定すると従来の外部サーバーへ接続します。
 
 ## 制限と評価
 
@@ -65,7 +112,7 @@ Scripts/generate_icon.swift
 
 OCRの指示を短縮する候補も実機で試しました。過去の既定設定の測定と比べ、2ページ合計は175.18秒から218.16秒となり、2ページ目の本文誤りは空白とルビの読みを除く413文字中2文字から3文字に、会話の検出数は1から0になりました。各1回の参考値であり、精度維持のためこの候補は採用していません。
 
-## 実測（合成原稿）
+## 過去の外部推論での実測（合成原稿）
 
 `Scripts/generate_fixture.swift` が生成する2400×3400 JPEGと、本番Swiftクライアント `Scripts/verify_ocr.swift` を使い、指定モデルをコンテキスト8192・並列1・推論lowでロードして各1回測定しました。CLIプロセスのみの最大RSSです。アプリ全体やモデルのメモリ使用量を表す値ではありません。
 
@@ -80,9 +127,9 @@ OCRの指示を短縮する候補も実機で試しました。過去の既定�
 
 ```sh
 swift Scripts/generate_fixture.swift /tmp/aozora-fixture.jpg
-swiftc -parse-as-library AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift Scripts/verify_ocr.swift -o /tmp/aozora-verify
-/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 1280
-/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560
+swiftc -parse-as-library AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift AozoraOCR/Services/Export/*.swift AozoraOCR/Persistence/ProjectStore.swift Scripts/verify_ocr.swift -lsqlite3 -o /tmp/aozora-verify
+/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 1280 --external
+/usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560 --external
 ```
 
 300ページの合成負荷テストでは、600×900 JPEG 1枚を参照する300ページについて、実際の画像前処理・模擬OCR応答・SQLite保存を実行しました。1回の測定でRSSは開始186,433,536 B、51ページ257,179,648 B、151ページ257,736,704 B、250ページ255,229,952 B、最大259,981,312 B、終了255,377,408 Bでした。短時間の合成テストであり、実書籍・大きな画像・長時間推論でのメモリ使用を保証するものではありません。
