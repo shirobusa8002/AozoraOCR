@@ -44,6 +44,7 @@ struct RuntimeCatalog: Sendable {
         let manifest = try RuntimeManifest.load(from: source)
         try manifest.verifyFiles(in: source)
         try await inspect(source, manifest)
+        try Task.checkCancellation()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appendingPathComponent(manifest.id)
         if FileManager.default.fileExists(atPath: destination.path) {
@@ -60,6 +61,7 @@ struct RuntimeCatalog: Sendable {
         }
         try manifest.verifyFiles(in: staging)
         try await inspect(staging, manifest)
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: staging, to: destination)
         return try descriptor(id: manifest.id)
     }

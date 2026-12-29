@@ -63,3 +63,32 @@ extension RuntimeCatalogTests {
         #expect(try catalog.selection().currentID == nil)
     }
 }
+
+private actor RegistrationBarrier {
+    var calls = 0
+    var reached = false
+    var continuation: CheckedContinuation<Void, Never>?
+    func inspect() async {
+        calls += 1
+        if calls == 2 {
+            reached = true
+            await withCheckedContinuation { continuation = $0 }
+        }
+    }
+    func release() { continuation?.resume(); continuation = nil }
+}
+extension RuntimeCatalogTests {
+    @Test func cancellationAfterInspectionCannotCommitRegisteredVersion() async throws {
+        let (source, _) = try makeRuntimeFixture()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: root) }
+        let barrier = RegistrationBarrier()
+        let catalog = RuntimeCatalog(directory: root.appendingPathComponent("Runtimes"), bundledDirectory: source, inspect: { _, _ in await barrier.inspect() })
+        let registration = Task { try await catalog.register(source: source) }
+        while await !barrier.reached { try await Task.sleep(for: .milliseconds(5)) }
+        registration.cancel(); await barrier.release()
+        do { _ = try await registration.value; Issue.record("Cancelled registration must not commit") }
+        catch is CancellationError { }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: catalog.directory.path).isEmpty)
+    }
+}

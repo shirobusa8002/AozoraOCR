@@ -41,6 +41,10 @@ actor RuntimeRegressionRunner {
         isRunning = true; defer { isRunning = false; progress = "" }
         let root = store.directory.appendingPathComponent("Reports/\(UUID().uuidString)")
         let inputs = root.appendingPathComponent("Inputs")
+        defer {
+            try? FileManager.default.removeItem(at: inputs.appendingPathComponent("baseline"))
+            try? FileManager.default.removeItem(at: inputs.appendingPathComponent("candidate"))
+        }
         func snapshot(_ runtime: RuntimeDescriptor, name: String) throws -> RuntimeDescriptor {
             guard let manifest = runtime.manifest else { throw LocalInferenceError.startup("検証用のマニフェストがありません。") }
             let destination = inputs.appendingPathComponent(name)
@@ -53,10 +57,6 @@ actor RuntimeRegressionRunner {
         }
         let frozenBaseline = try snapshot(baseline, name: "baseline")
         let frozenCandidate = try snapshot(candidate, name: "candidate")
-        defer {
-            try? FileManager.default.removeItem(at: inputs.appendingPathComponent("baseline"))
-            try? FileManager.default.removeItem(at: inputs.appendingPathComponent("candidate"))
-        }
         let corpusDestination = inputs.appendingPathComponent("Corpus")
         try FileManager.default.createDirectory(at: corpusDestination, withIntermediateDirectories: true)
         for file in Set(corpus.fixtures.map(\.image) + ["fixtures.json"]) {
