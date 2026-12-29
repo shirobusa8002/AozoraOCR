@@ -25,9 +25,11 @@ final class ProjectViewModel: ObservableObject {
     @Published private(set) var pauseRequested = false
     private let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
     private let reconstruct: @Sendable (OCRPage) throws -> ParagraphReconstruction
-    init(reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }, recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
+    private let recognizeFurniture: @Sendable (OCRPage) throws -> [LayoutRegion]
+    init(furniture: @escaping @Sendable (OCRPage) throws -> [LayoutRegion] = { try FurnitureRecognizer().recognize(page: $0) }, reconstruct: @escaping @Sendable (OCRPage) throws -> ParagraphReconstruction = { try ParagraphReconstructor.reconstruct(page: $0) }, recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse = { try await LMStudioClient().recognize(page: $0, settings: $1) }) {
         self.recognize = recognize
         self.reconstruct = reconstruct
+        self.recognizeFurniture = furniture
     }
 
     enum PageFilter: String, CaseIterable, Identifiable {
@@ -169,9 +171,8 @@ final class ProjectViewModel: ObservableObject {
                 var reconstruction: ParagraphReconstruction?
                 var reconstructionError: Error?
                 if let result = response.result, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed,
-                   project.pages[i].pageTypeOverride != .cover, project.pages[i].pageTypeOverride != .frontispiece,
-                   (project.pages[i].pageTypeOverride != nil || (project.pages[i].suggestedPageType != .cover && project.pages[i].suggestedPageType != .frontispiece)) {
-                    var candidate = project.pages[i]; candidate.result = result
+                   (project.pages[i].pageTypeOverride ?? project.pages[i].suggestedPageType ?? result.pageType) == .body {
+                    var candidate = project.pages[i]; candidate.result = result; candidate.result?.pageType = .body
                     let input = candidate
                     let worker = reconstruct
                     do { reconstruction = try await Task.detached(priority: .utility) { try worker(input) }.value }
@@ -184,6 +185,7 @@ final class ProjectViewModel: ObservableObject {
                     let manualHeld = project.pages[i].heldTexts.filter { !oldCandidates.contains($0) }
                     let decisions = Set(manualHeld + project.pages[i].restoredTexts + project.pages[i].excludedTexts)
                     var updated = reconstruction?.result ?? result
+                    updated.pageType = result.pageType
                     updated.runningHeaders.removeAll { decisions.contains($0) }
                     if let number = updated.pageNumber, decisions.contains(number) { updated.pageNumber = nil }
                     project.pages[i].result = updated
@@ -198,6 +200,18 @@ final class ProjectViewModel: ObservableObject {
                     if !project.pages[i].reviewReasons.contains("paragraph") { project.pages[i].reviewReasons.append("paragraph") }
                 }
                 project.pages[i].rawResponse = response.rawResponse
+                if let result = project.pages[i].result, (!result.runningHeaders.isEmpty || result.pageNumber != nil), project.pages[i].layoutRegions.contains(where: { $0.kind == "topCandidate" }) {
+                    let input = project.pages[i], worker = recognizeFurniture
+                    do {
+                        let regions = try await Task.detached(priority: .utility) { try worker(input) }.value
+                        guard !Task.isCancelled, let current = project.pages.firstIndex(where: { $0.id == id }) else { break }
+                        project.pages[current].layoutRegions = regions
+                        project.pages[current].reviewReasons.removeAll { $0 == "furnitureAnalysis" }
+                    } catch {
+                        if !project.pages[i].reviewReasons.contains("furnitureAnalysis") { project.pages[i].reviewReasons.append("furnitureAnalysis") }
+                    }
+                }
+                guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 if response.needsReview { project.pages[i].reviewReasons.append(response.result == nil ? "response" : "model") }; project.pages[i].needsReview = project.pages[i].needsReview || response.needsReview; project.pages[i].status = .completed; project.pages[i].errorMessage = nil
                 let duration = Date().timeIntervalSince(start); elapsedPerPage = elapsedPerPage.map { ($0 + duration) / 2 } ?? duration
             } catch {
@@ -215,7 +229,7 @@ final class ProjectViewModel: ObservableObject {
     /// Reprocess only unedited, unconfirmed results. Snapshot checks prevent delayed writes over edits.
     func reconstructExisting(selectedOnly: Bool) {
         guard !isBusy else { return }
-        let ids = project.pages.filter { $0.result != nil && !$0.isProofread && !$0.reviewConfirmed && $0.status != .excluded && (!selectedOnly || $0.id == selectedID) }.map(\.id)
+        let ids = project.pages.filter { $0.result != nil && ($0.pageTypeOverride ?? $0.suggestedPageType ?? $0.result?.pageType) == .body && !$0.isProofread && !$0.reviewConfirmed && $0.status != .excluded && (!selectedOnly || $0.id == selectedID) }.map(\.id)
         guard !ids.isEmpty else { error = "対象となる未校正・未確認のOCR結果がありません。"; return }
         let projectID = project.id
         let worker = reconstruct
@@ -228,9 +242,12 @@ final class ProjectViewModel: ObservableObject {
                 let snapshot = project.pages[i]
                 reconstructionProgress = "段落復元 \(position + 1) / \(ids.count)"
                 do {
-                    let output = try await Task.detached(priority: .utility) { try worker(snapshot) }.value
+                    var input = snapshot; input.result?.pageType = .body
+                    let candidate = input
+                    let output = try await Task.detached(priority: .utility) { try worker(candidate) }.value
                     guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
-                    project.pages[current].result = output.result
+                    var restored = output.result; restored.pageType = snapshot.result?.pageType ?? .unknown
+                    project.pages[current].result = restored
                     // A repeat may be idempotent even though its previous correction still needs review.
                     if output.needsReview && !project.pages[current].reviewReasons.contains("paragraph") {
                         project.pages[current].reviewReasons.append("paragraph")
