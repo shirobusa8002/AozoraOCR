@@ -54,6 +54,26 @@ struct ImageProcessor: Sendable {
         }
         return pages
     }
+    /// Rebuild automatically derived source-coordinate regions for older projects.
+    /// Custom regions remain intact; no existing OCR text is trusted after a refresh.
+    func refreshLayoutRegions(page: OCRPage) throws -> [LayoutRegion] {
+        var stale = false
+        let resolved = page.bookmark.flatMap { try? URL(resolvingBookmarkData: $0, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) } ?? page.sourceURL
+        let access = resolved.startAccessingSecurityScopedResource()
+        defer { if access { resolved.stopAccessingSecurityScopedResource() } }
+        guard let source = CGImageSourceCreateWithURL(resolved as CFURL, nil), CGImageSourceGetCount(source) > 0 else { throw ImageProcessingError.invalidImage }
+        let automatic = Self.topRegions(source).compactMap { region -> LayoutRegion? in
+            let intersection = region.rect.intersection(page.crop)
+            guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return nil }
+            if region.kind == "topCandidate" {
+                let epsilon: CGFloat = 1e-9
+                guard region.rect.minX >= page.crop.minX - epsilon, region.rect.maxX <= page.crop.maxX + epsilon,
+                      region.rect.minY >= page.crop.minY - epsilon, region.rect.maxY <= page.crop.maxY + epsilon else { return nil }
+            }
+            return LayoutRegion(rect: intersection, kind: region.kind, needsReview: region.needsReview)
+        }
+        return page.layoutRegions.filter { $0.kind != "topCandidate" && $0.kind != "bodyCandidate" } + automatic
+    }
     private static func topRegions(_ source: CGImageSource) -> [LayoutRegion] {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 400] as CFDictionary) else { return [] }
         let w = image.width, h = image.height
