@@ -114,23 +114,8 @@ final class ProjectViewModel: ObservableObject {
         Task {
             do {
                 var added = try await Task.detached {
-                    var imported = try ImageProcessor().importPages(urls: urls)
-                    var positions: [URL: Int] = [:]
-                    var suggestions: [URL: PageType] = [:]
-                    for i in imported.indices {
-                        let url = imported[i].sourceURL
-                        if positions[url] == nil {
-                            let sourceIndex = startingIndex + positions.count
-                            positions[url] = sourceIndex
-                            suggestions[url] = PageTypeClassifier.suggest(url: url, sourceIndex: sourceIndex)
-                        }
-                        if let suggestion = suggestions[url] {
-                            imported[i].suggestedPageType = suggestion
-                            imported[i].reviewReasons.append("pageType")
-                            imported[i].needsReview = true
-                        }
-                    }
-                    return imported
+                    let imported = try ImageProcessor().importPages(urls: urls)
+                    return PageTypeClassifier.classifyImported(imported, startingIndex: startingIndex)
                 }.value
                 guard project.id == projectID else { return }
                 for i in added.indices { added[i].order = project.pages.count + i; if added[i].needsReview && added[i].reviewReasons.isEmpty { added[i].reviewReasons.append("image") } }

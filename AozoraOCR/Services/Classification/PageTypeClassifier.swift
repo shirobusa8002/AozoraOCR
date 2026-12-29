@@ -4,6 +4,25 @@ import ImageIO
 
 /// Conservative visual hints for front matter. A hint never excludes text or a page.
 struct PageTypeClassifier: Sendable {
+    static func classifyImported(_ pages: [OCRPage], startingIndex: Int = 0) -> [OCRPage] {
+        var imported = pages
+        var positions: [URL: Int] = [:]
+        var suggestions: [URL: PageType] = [:]
+        for i in imported.indices {
+            let url = imported[i].sourceURL
+            if positions[url] == nil {
+                let sourceIndex = startingIndex + positions.count
+                positions[url] = sourceIndex
+                suggestions[url] = suggest(url: url, sourceIndex: sourceIndex)
+            }
+            if let suggestion = suggestions[url] {
+                imported[i].suggestedPageType = suggestion
+                if !imported[i].reviewReasons.contains("pageType") { imported[i].reviewReasons.append("pageType") }
+                imported[i].needsReview = true
+            }
+        }
+        return imported
+    }
     static func suggest(url: URL, sourceIndex: Int) -> PageType? {
         guard (0..<12).contains(sourceIndex) else { return nil }
         let accessed = url.startAccessingSecurityScopedResource()
