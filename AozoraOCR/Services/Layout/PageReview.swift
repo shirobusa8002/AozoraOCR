@@ -1,52 +1,103 @@
 import Foundation
 
-/// Conservatively identifies recurring header candidates. OCR text remains recoverable.
+/// Removes candidates only when image text and a corroborating page agree.
+/// Ambiguous candidates remain in heldTexts and therefore in the export.
 struct PageReview {
-    static func assess(_ pages: inout [OCRPage]) {
-        var counts: [String: Int] = [:]
-        for page in pages {
-            for header in Set(page.result?.runningHeaders ?? []) where !header.isEmpty { counts[header, default: 0] += 1 }
+    private struct Evidence {
+        let text: String
+        let x: CGFloat
+        let y: CGFloat
+    }
+    private static func normalized(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+    }
+    private static func effectiveType(_ page: OCRPage) -> PageType? {
+        page.pageTypeOverride ?? page.suggestedPageType ?? page.result?.pageType
+    }
+    private static func evidence(_ page: OCRPage, matching text: String) -> [Evidence] {
+        // Stored candidate coordinates describe the original upright scan. After a
+        // manual crop or rotation those coordinates may no longer describe the OCR page.
+        guard page.rotation % 360 == 0, abs(page.deskewAngle) < 0.05,
+              page.crop.width > 0, page.crop.height > 0 else { return [] }
+        let wanted = normalized(text)
+        guard !wanted.isEmpty else { return [] }
+        return page.layoutRegions.compactMap { region in
+            let r = region.rect, crop = page.crop
+            guard region.kind == "topCandidate", let text = region.text,
+                  normalized(text) == wanted,
+                  r.width > 0, r.height > 0,
+                  r.minX >= crop.minX, r.maxX <= crop.maxX,
+                  r.minY >= crop.minY, r.maxY <= crop.maxY,
+                  (r.maxY - crop.minY) / crop.height <= 0.25,
+                  r.width / crop.width <= 0.65, r.height / crop.height <= 0.08 else { return nil }
+            return Evidence(text: wanted, x: (r.midX - crop.minX) / crop.width, y: (r.midY - crop.minY) / crop.height)
         }
+    }
+    private static func samePosition(_ a: Evidence, _ b: Evidence, mirrored: Bool = false) -> Bool {
+        abs(a.y - b.y) <= 0.04 && (abs(a.x - b.x) <= 0.10 || (mirrored && abs(a.x + b.x - 1) <= 0.15))
+    }
+    private static func appearsInBody(_ text: String, result: OCRResult) -> Bool {
+        let value = normalized(text)
+        return !value.isEmpty && result.blocks.contains { normalized($0.text).contains(value) }
+    }
+    private static func headerIsConfirmed(_ header: String, pageIndex: Int, pages: [OCRPage], result: OCRResult) -> Bool {
+        guard !appearsInBody(header, result: result) else { return false }
+        let current = evidence(pages[pageIndex], matching: header)
+        guard !current.isEmpty else { return false }
+        return pages.indices.contains { other in
+            guard other != pageIndex, effectiveType(pages[other]) == .body,
+                  let peer = pages[other].result,
+                  peer.runningHeaders.contains(where: { normalized($0) == normalized(header) }),
+                  !appearsInBody(header, result: peer) else { return false }
+            return current.contains { a in evidence(pages[other], matching: header).contains { samePosition(a, $0) } }
+        }
+    }
+    private static func numberIsConfirmed(_ number: String, pageIndex: Int, pages: [OCRPage], result: OCRResult) -> Bool {
+        let valueText = normalized(number)
+        guard !valueText.isEmpty, valueText.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(valueText), !appearsInBody(number, result: result) else { return false }
+        let current = evidence(pages[pageIndex], matching: number)
+        guard !current.isEmpty else { return false }
+        return pages.indices.contains { other in
+            let delta = other - pageIndex
+            guard delta != 0, abs(delta) <= 2, effectiveType(pages[other]) == .body,
+                  let peer = pages[other].result, let peerNumber = peer.pageNumber,
+                  let peerValue = Int(normalized(peerNumber)), !appearsInBody(peerNumber, result: peer) else { return false }
+            let (expected, overflow) = value.addingReportingOverflow(delta)
+            guard !overflow, expected == peerValue else { return false }
+            let peers = evidence(pages[other], matching: peerNumber)
+            return current.contains { a in peers.contains { samePosition(a, $0, mirrored: abs(delta) == 1) } }
+        }
+    }
+    static func assess(_ pages: inout [OCRPage]) {
+        // Read evidence from a snapshot so updates never affect another page's decision.
+        let snapshot = pages
         for index in pages.indices {
-            guard let result = pages[index].result else { continue }
-            let candidates = pages[index].layoutRegions.filter { $0.kind == "topCandidate" }
-            let ambiguous = result.runningHeaders.filter { header in
-                guard counts[header, default: 0] >= 2, !candidates.isEmpty else { return true }
-                return !pages.indices.contains { other in
-                    guard other != index, pages[other].result?.runningHeaders.contains(header) == true else { return false }
-                    return candidates.contains { candidate in
-                        pages[other].layoutRegions.contains { region in
-                            let currentCrop = pages[index].crop
-                            let otherCrop = pages[other].crop
-                            guard currentCrop.width > 0, currentCrop.height > 0, otherCrop.width > 0, otherCrop.height > 0 else { return false }
-                            let currentX = (candidate.rect.midX - currentCrop.minX) / currentCrop.width
-                            let currentY = (candidate.rect.midY - currentCrop.minY) / currentCrop.height
-                            let otherX = (region.rect.midX - otherCrop.minX) / otherCrop.width
-                            let otherY = (region.rect.midY - otherCrop.minY) / otherCrop.height
-                            return region.kind == "topCandidate" && abs(otherX - currentX) < 0.12 && abs(otherY - currentY) < 0.05
-                        }
-                    }
-                }
+            guard let result = snapshot[index].result, !snapshot[index].reviewConfirmed, !snapshot[index].isProofread else { continue }
+            let kind = effectiveType(snapshot[index])
+            let automatic = Set(result.runningHeaders + [result.pageNumber].compactMap { $0 })
+            var held = snapshot[index].heldTexts.filter { !automatic.contains($0) }
+            func hold(_ text: String) {
+                guard !snapshot[index].restoredTexts.contains(text), !snapshot[index].excludedTexts.contains(text), !held.contains(text) else { return }
+                held.append(text)
             }
-            let candidatesForAutomaticReview = Set(result.runningHeaders + [result.pageNumber].compactMap { $0 })
-            var held = pages[index].heldTexts.filter { !candidatesForAutomaticReview.contains($0) }
-            held.append(contentsOf: ambiguous.filter { !held.contains($0) })
-            if let number = result.pageNumber, let value = Int(number) {
-                let previous = index > 0 ? pages[index - 1].result?.pageNumber.flatMap(Int.init) : nil
-                let next = index + 1 < pages.count ? pages[index + 1].result?.pageNumber.flatMap(Int.init) : nil
-                let follows = previous.map { $0 < Int.max && $0 + 1 == value } ?? false
-                let precedes = next.map { value < Int.max && value + 1 == $0 } ?? false
-                if !follows && !precedes { held.append(number) }
-            } else if let number = result.pageNumber { held.append(number) }
+            for header in result.runningHeaders {
+                if kind != .body || !headerIsConfirmed(header, pageIndex: index, pages: snapshot, result: result) { hold(header) }
+            }
+            if let number = result.pageNumber,
+               kind != .body || !numberIsConfirmed(number, pageIndex: index, pages: snapshot, result: result) { hold(number) }
             pages[index].heldTexts = held
-            pages[index].reviewReasons.removeAll { $0 == "furniture" || $0 == "boundary" }
+            pages[index].reviewReasons.removeAll { $0 == "furniture" || $0 == "boundary" || $0 == "pageType" }
             if !held.isEmpty { pages[index].reviewReasons.append("furniture") }
-            if index > 0, let previous = pages[index - 1].result, previous.continuesToNextPage != result.continuesFromPreviousPage {
+            if snapshot[index].pageTypeOverride == nil, kind == .cover || kind == .frontispiece {
+                pages[index].reviewReasons.append("pageType")
+            }
+            if index > 0, let previous = snapshot[index - 1].result, previous.continuesToNextPage != result.continuesFromPreviousPage {
                 pages[index].reviewReasons.append("boundary")
             }
             let modelWarning = !result.uncertainTexts.isEmpty || ((result.pageType == .blank || result.pageType == .illustration) && !result.blocks.isEmpty)
             if modelWarning && !pages[index].reviewReasons.contains("model") { pages[index].reviewReasons.append("model") }
-            pages[index].needsReview = !pages[index].reviewConfirmed && !pages[index].reviewReasons.isEmpty
+            pages[index].needsReview = !pages[index].reviewReasons.isEmpty
         }
     }
 }
