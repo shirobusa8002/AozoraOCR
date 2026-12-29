@@ -72,3 +72,24 @@ struct GitHubReleaseTests {
         }
     }
 }
+
+@MainActor
+struct RuntimeUpdateViewModelTests {
+    @Test func failedRefreshCannotClaimCacheIsCurrent() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let initial = GitHubReleaseService(cacheURL: url, transport: { request in
+            (Data(releaseJSON.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        _ = try await initial.check()
+        let model = RuntimeUpdateViewModel(service: GitHubReleaseService(cacheURL: url, transport: { _ in throw URLError(.notConnectedToInternet) }))
+        await model.restoreCache()
+        #expect(model.cache.release != nil)
+        #expect(!model.confirmedThisSession)
+        await model.check()
+        #expect(model.cache.release != nil)
+        #expect(!model.confirmedThisSession)
+        #expect(model.checkError != nil)
+        #expect(!model.isChecking)
+    }
+}

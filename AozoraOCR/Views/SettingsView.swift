@@ -34,6 +34,7 @@ struct SettingsView: View {
                     TextField("モデルID", text: $model.project.settings.model)
                     HStack { Button("接続確認") { model.checkConnection() }; Text(model.connection) }
                 }
+                RuntimeUpdateView()
                 TextField("最大トークン", value: $model.project.settings.maxTokens, format: .number)
                 TextField("画像の最大長辺", value: $model.project.settings.maxImageDimension, format: .number)
                 TextField("タイムアウト（秒）", value: $model.project.settings.timeout, format: .number)
