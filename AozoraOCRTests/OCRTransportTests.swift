@@ -63,6 +63,13 @@ struct OCRTransportTests {
     @Test func sharedSessionDisablesProxiesAndRemoteEndpointRemainsBlocked() async throws {
         let first = LMStudioClient.defaultSession
         #expect(first === LMStudioClient.defaultSession)
+        let delegate = try #require(first.delegate as? NoRedirect)
+        let local = try #require(URL(string: "http://127.0.0.1:1234/"))
+        let remote = try #require(URL(string: "http://example.com/"))
+        let task = first.dataTask(with: local)
+        let redirect = try #require(HTTPURLResponse(url: local, statusCode: 302, httpVersion: nil, headerFields: ["Location": remote.absoluteString]))
+        delegate.urlSession(first, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: remote)) { target in #expect(target == nil) }
+        task.cancel()
         let proxy = try #require(first.configuration.connectionProxyDictionary)
         #expect(proxy["HTTPEnable"] as? Int == 0)
         #expect(proxy["HTTPSEnable"] as? Int == 0)
