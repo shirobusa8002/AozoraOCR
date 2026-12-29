@@ -20,8 +20,27 @@ struct RuntimeUpdateView: View {
                     Text("ビルド: \(manifest.builtAt) / macOS \(manifest.buildOS)").font(.caption)
                 } else { Text("旧形式のリビジョン情報です。ビルド詳細は記録されていません。").font(.caption) }
             } else { Text("使用中のランタイム情報を読み取れません。").foregroundStyle(.red) }
+            Picker("検証・切り替え対象", selection: $model.chosenRuntimeID) {
+                Text("同梱版（復旧用）").tag("__bundled__")
+                ForEach(model.installed) { entry in
+                    Text(entry.descriptor?.displayVersion ?? "\(entry.id)（破損・利用不可）").tag(entry.id)
+                }
+            }.accessibilityIdentifier("runtime.candidate")
             HStack {
-                Text("現在のファイル・環境の検証状態: \(model.validationStatus.rawValue)").accessibilityIdentifier("runtime.validation")
+                Button("追加ランタイムを登録…") { model.register(project: projectModel) }
+                Button("回帰テストを実行") { model.validate(project: projectModel) }
+                    .disabled(model.chosenRuntime == nil).accessibilityIdentifier("runtime.validate")
+            }
+            HStack {
+                Button("この版を使用") { model.activate(project: projectModel) }.disabled(!model.canActivate || model.isInspectingValidation)
+                    .accessibilityIdentifier("runtime.activate")
+                Button("以前の版に戻す") { model.activate(project: projectModel, rollback: true) }.disabled(!model.hasPrevious)
+                Button("同梱版へ復旧") { model.activate(project: projectModel, bundled: true) }
+            }
+            if let message = model.operationMessage { Text(message).font(.caption).textSelection(.enabled).accessibilityIdentifier("runtime.operation") }
+            if !model.regressionProgress.isEmpty { Text(model.regressionProgress).font(.caption) }
+            HStack {
+                Text("選択候補のファイル・環境の検証状態: \(model.validationStatus.rawValue)").accessibilityIdentifier("runtime.validation")
                 Button("検証状態を照合") { Task { await model.inspectValidation(config: projectModel.localModels, settings: projectModel.project.settings) } }
                     .disabled(model.isInspectingValidation)
                 if model.isInspectingValidation { ProgressView().controlSize(.small) }
@@ -47,5 +66,8 @@ struct RuntimeUpdateView: View {
             Text("確認操作ではランタイムを変更しません。").font(.caption).foregroundStyle(.secondary)
         }
         .task { await model.restoreCache() }
+        .onChange(of: model.chosenRuntimeID) { _, _ in model.invalidateValidation() }
+        .onChange(of: projectModel.project.settings) { _, _ in model.invalidateValidation() }
+        .onChange(of: projectModel.localModels) { _, _ in model.invalidateValidation() }
     }
 }

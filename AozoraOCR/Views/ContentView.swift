@@ -32,7 +32,7 @@ struct ContentView: View {
                 Button("画像を追加", systemImage: "plus") { model.addImages() }.disabled(model.isBusy).help("JPEG・PNGまたはフォルダを追加")
                 Button("OCR開始", systemImage: "play.fill") { model.start() }.disabled(model.isBusy || model.project.pages.isEmpty).help("未処理のページのOCRを開始")
                 Button("一時停止", systemImage: "pause.fill") { model.pause() }.disabled(!model.isRunning || model.pauseRequested).help("現在のページを終えて一時停止")
-                Button("キャンセル", systemImage: "stop.fill") { model.cancel() }.disabled(!model.isRunning && !model.isLoadingModel).help("モデル読み込み、または現在のページを中断")
+                Button("キャンセル", systemImage: "stop.fill") { model.cancel() }.disabled(!model.isRunning && !model.isLoadingModel && !model.isManagingRuntime).help("モデル読み込み、または現在のページを中断")
                 Menu {
                     Button("選択ページを復元") { model.reconstructExisting(selectedOnly: true) }.disabled(model.selectedID == nil)
                     Button("未校正ページを一括復元") { model.reconstructExisting(selectedOnly: false) }

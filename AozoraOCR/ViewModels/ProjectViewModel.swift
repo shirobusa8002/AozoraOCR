@@ -17,8 +17,10 @@ final class ProjectViewModel: ObservableObject {
     @Published private(set) var engineState = InferenceEngineState.stopped
     @Published private(set) var isLoadingModel = false
     @Published private(set) var modelFileStatus = ""
+    @Published var isManagingRuntime = false
+    var runtimeOperationTask: Task<Void, Never>?
     private var modelLoadTask: Task<Void, Never>?
-    var isBusy: Bool { isRunning || isReconstructing || isLoadingModel }
+    var isBusy: Bool { isRunning || isReconstructing || isLoadingModel || isManagingRuntime }
     @Published var elapsedPerPage: Double?
     @Published var packageURL: URL?
     private var store: ProjectStore?
@@ -213,7 +215,7 @@ final class ProjectViewModel: ObservableObject {
             let config = localModels
             modelLoadTask = Task {
                 defer { isLoadingModel = false; modelLoadTask = nil }
-                do { _ = try await LocalInferenceEngine.shared.ensureReady(configuration: config) }
+                do { try await RuntimeManager.shared.load(config: config, settings: project.settings) }
                 catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             }
         } else {
@@ -237,7 +239,7 @@ final class ProjectViewModel: ObservableObject {
         task = Task { await runQueue() }
     }
     func pause() { pauseRequested = true }
-    func cancel() { task?.cancel(); modelLoadTask?.cancel() }
+    func cancel() { task?.cancel(); modelLoadTask?.cancel(); runtimeOperationTask?.cancel() }
     private func endActivity() { if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil } }
     private func runQueue() async {
         defer { for i in project.pages.indices where project.pages[i].status == .processing { project.pages[i].status = .pending }; isRunning = false; pauseRequested = false; endActivity(); saveNow() }

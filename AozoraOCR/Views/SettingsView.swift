@@ -44,7 +44,7 @@ struct SettingsView: View {
             }.disabled(model.isBusy)
             }.frame(maxHeight: 620)
             HStack {
-                if model.isLoadingModel { ProgressView().controlSize(.small); Button("読み込みをキャンセル") { model.cancel() } }
+                if model.isLoadingModel || model.isManagingRuntime { ProgressView().controlSize(.small); Button("処理をキャンセル") { model.cancel() } }
                 Spacer(); Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction) }
         }.padding().frame(width: 640)
     }
