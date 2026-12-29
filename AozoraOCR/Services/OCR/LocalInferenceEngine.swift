@@ -48,6 +48,8 @@ private final class InferenceProcess: @unchecked Sendable {
     let errors = Pipe()
     let log: InferenceLog
     let accessURLs: [URL]
+    private let finishLock = NSLock()
+    private var finished = false
     init(supervisor: URL, server: URL, arguments: [String], token: String, urls: [URL], logURL: URL?) throws {
         accessURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
         log = InferenceLog(url: logURL)
@@ -87,6 +89,8 @@ private final class InferenceProcess: @unchecked Sendable {
         }.value
     }
     private func finish() {
+        finishLock.lock(); defer { finishLock.unlock() }
+        guard !finished else { return }; finished = true
         output.fileHandleForReading.readabilityHandler = nil
         errors.fileHandleForReading.readabilityHandler = nil
         try? output.fileHandleForReading.close()
@@ -99,6 +103,7 @@ actor LocalInferenceEngine {
     static let shared = LocalInferenceEngine()
     private(set) var state: InferenceEngineState = .stopped
     private var startup: Task<InferenceConnection, Error>?
+    private var shutdown: Task<Void, Never>?
     private var runtime: InferenceProcess?
     private var connection: InferenceConnection?
     private var configuration: LocalModelConfiguration?
@@ -118,6 +123,7 @@ actor LocalInferenceEngine {
     }
     func ensureReady(configuration config: LocalModelConfiguration) async throws -> InferenceConnection {
         try Task.checkCancellation()
+        if let shutdown { await shutdown.value; try Task.checkCancellation() }
         if configuration == config, runtime?.process.isRunning == true, let connection { return connection }
         if configuration != nil && configuration != config { await stop() }
         if let startup { return try await awaitStartup(startup) }
@@ -135,17 +141,21 @@ actor LocalInferenceEngine {
             return result
         } onCancel: { Task { await self.stop() } }
     }
-    func stop() async {
+    func stop() async { await stop(finalState: .stopped) }
+    private func stop(finalState: InferenceEngineState) async {
+        if let shutdown { await shutdown.value; return }
         let id = UUID(); generation = id
         startup?.cancel(); startup = nil
         let previous = runtime; runtime = nil; connection = nil; configuration = nil
         state = .stopping
         previous?.requestStop()
-        if let previous {
-            // The supervisor escalates SIGTERM to SIGKILL after three seconds.
-            await previous.waitForExit()
+        let task = Task {
+            if let previous { await previous.waitForExit() }
+            if self.generation == id { self.state = finalState }
+            self.shutdown = nil
         }
-        if generation == id { state = .stopped }
+        shutdown = task
+        await task.value
     }
     private func launch(config: LocalModelConfiguration, id: UUID) async throws -> InferenceConnection {
         do {
@@ -211,14 +221,7 @@ actor LocalInferenceEngine {
             }
             throw LocalInferenceError.startup("空きポートを確保できませんでした。")
         } catch {
-            if generation == id {
-                let previous = runtime; runtime = nil; connection = nil; startup = nil
-                previous?.requestStop()
-                if let previous {
-                    await previous.waitForExit()
-                }
-                state = error is CancellationError ? .stopped : .failed
-            }
+            if generation == id { await stop(finalState: error is CancellationError ? .stopped : .failed) }
             throw error
         }
     }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import AozoraOCR
@@ -92,6 +93,33 @@ struct LocalInferenceTests {
         #expect(await engine.currentState() == .stopped)
         let restarted = try await engine.ensureReady(configuration: fixture.config)
         #expect(restarted.token != a.token)
+        await engine.stop()
+    }
+    @Test func restartWaitsForPreviousServerToExit() async throws {
+        let fixture = try InferenceFixture()
+        defer { fixture.remove() }
+        let pidFile = fixture.directory.appendingPathComponent("server.pid")
+        let body = "#!/bin/sh\necho $$ > \"" + pidFile.path + "\"\ntrap '' TERM\nexec /bin/sleep 60\n"
+        try Data(body.utf8).write(to: fixture.directory.appendingPathComponent("llama-server"))
+        let probes = ProbeCounter()
+        let engine = LocalInferenceEngine(runtimeDirectory: fixture.directory, probe: { try await probes.reply($0) })
+        do {
+            _ = try await engine.ensureReady(configuration: fixture.config)
+            for _ in 0..<100 {
+                if FileManager.default.fileExists(atPath: pidFile.path) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+            let stop = Task { await engine.stop() }
+            for _ in 0..<100 {
+                if await engine.currentState() == .stopping { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            _ = try await engine.ensureReady(configuration: fixture.config)
+            #expect(kill(pid, 0) == -1)
+            await stop.value
+            #expect(await engine.currentState() == .ready)
+        } catch { await engine.stop(); throw error }
         await engine.stop()
     }
     @Test func startupCancellationAndTimeoutReleaseProcess() async throws {
