@@ -10,7 +10,9 @@ final class RuntimeUpdateViewModel: ObservableObject {
     @Published private(set) var confirmedThisSession = false
     @Published private(set) var currentRuntime = try? RuntimeDescriptor.load()
     @Published private(set) var installed: [RuntimeCatalogEntry] = []
-    @Published var chosenRuntimeID = "__bundled__"
+    @Published var chosenRuntimeID = "__bundled__" {
+        didSet { if chosenRuntimeID != oldValue { invalidateValidation() } }
+    }
     @Published private(set) var hasPrevious = false
     @Published private(set) var validationStatus = RuntimeValidationStatus.unverified
     @Published private(set) var isInspectingValidation = false
@@ -112,7 +114,12 @@ final class RuntimeUpdateViewModel: ObservableObject {
             let id = bundled ? "__bundled__" : (rollback ? try await self.manager.selection().previousID : selected)
             guard let id else { throw LocalInferenceError.startup("以前の使用版の記録がありません。") }
             try await self.manager.select(id: id, config: config, settings: settings)
-            self.chosenRuntimeID = id; self.invalidateValidation()
+            self.chosenRuntimeID = id
+            if let runtime = try? await self.manager.current(),
+               let (status, environment) = try? await self.manager.inspection(runtime: runtime, config: config, settings: settings) {
+                self.validationStatus = status
+                self.validationDetails = "\(environment.chip) / \(environment.architecture) / \(environment.osVersion)"
+            }
             self.operationMessage = "使用版を切り替えました。モデルは使用可能です。"
         }
     }

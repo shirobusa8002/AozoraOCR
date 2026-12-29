@@ -23,7 +23,7 @@ struct RuntimeUpdateView: View {
             Picker("検証・切り替え対象", selection: $model.chosenRuntimeID) {
                 Text("同梱版（復旧用）").tag("__bundled__")
                 ForEach(model.installed) { entry in
-                    Text(entry.descriptor?.displayVersion ?? "\(entry.id)（破損・利用不可）").tag(entry.id)
+                    Text(entry.descriptor.map { "\($0.displayVersion) / \(entry.id.suffix(12))" } ?? "\(entry.id)（破損・利用不可）").tag(entry.id)
                 }
             }.accessibilityIdentifier("runtime.candidate")
             HStack {
@@ -66,7 +66,6 @@ struct RuntimeUpdateView: View {
             Text("確認操作ではランタイムを変更しません。").font(.caption).foregroundStyle(.secondary)
         }
         .task { await model.restoreCache() }
-        .onChange(of: model.chosenRuntimeID) { _, _ in model.invalidateValidation() }
         .onChange(of: projectModel.project.settings) { _, _ in model.invalidateValidation() }
         .onChange(of: projectModel.localModels) { _, _ in model.invalidateValidation() }
     }
