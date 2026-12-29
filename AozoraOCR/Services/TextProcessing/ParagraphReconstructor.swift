@@ -68,10 +68,10 @@ struct ParagraphReconstructor: Sendable {
         let minPitch = max(6, Int(Double(height) * 0.016)), maxPitch = max(7, Int(Double(height) * 0.034))
         for rows in rowProfiles where rows.filter({ $0 > 0 }).count > height / 8 {
             let mean = Double(rows.reduce(0,+)) / Double(height)
-            if let best = (minPitch...maxPitch).max(by: { a, b in
-                func score(_ lag: Int) -> Double { (0..<(height-lag)).reduce(0.0) { $0 + (Double(rows[$1]) - mean) * (Double(rows[$1 + lag]) - mean) } }
-                return score(a) < score(b)
-            }) { pitches.append(best) }
+            let scores = (minPitch...maxPitch).map { lag in
+                (lag: lag, score: (0..<(height - lag)).reduce(0.0) { $0 + (Double(rows[$1]) - mean) * (Double(rows[$1 + lag]) - mean) })
+            }
+            if let best = scores.max(by: { $0.score < $1.score }) { pitches.append(best.lag) }
         }
         guard pitches.count >= 2 else { return unchanged(original, "文字間隔を推定できません。") }
         let pitch = median(pitches)
