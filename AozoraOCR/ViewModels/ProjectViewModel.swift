@@ -264,13 +264,60 @@ final class ProjectViewModel: ObservableObject {
             scheduleSave()
         }
     }
+    /// Reassess old projects without changing source images or manual classifications.
+    func reassessExisting(selectedOnly: Bool) {
+        guard !isBusy else { return }
+        var indices: [URL: Int] = [:]
+        for page in project.pages where indices[page.sourceURL] == nil { indices[page.sourceURL] = indices.count }
+        let ids = project.pages.filter { !$0.isProofread && !$0.reviewConfirmed && $0.status != .excluded && (!selectedOnly || $0.id == selectedID) }.map(\.id)
+        guard !ids.isEmpty else { error = "対象となる未校正・未確認のページがありません。"; return }
+        let projectID = project.id, worker = recognizeFurniture
+        isReconstructing = true
+        Task {
+            defer { isReconstructing = false; reconstructionProgress = "" }
+            var failures = 0
+            for (position, id) in ids.enumerated() {
+                guard project.id == projectID, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
+                let snapshot = project.pages[i], sourceIndex = indices[snapshot.sourceURL] ?? 12
+                reconstructionProgress = "画像と柱の再判定 \(position + 1) / \(ids.count)"
+                do {
+                    let analysis = try await Task.detached(priority: .utility) { () throws -> (PageType?, [LayoutRegion]) in
+                        guard FileManager.default.fileExists(atPath: snapshot.sourceURL.path) else { throw CocoaError(.fileNoSuchFile) }
+                        let suggestion = PageTypeClassifier.suggest(url: snapshot.sourceURL, sourceIndex: sourceIndex)
+                        var input = snapshot; input.suggestedPageType = suggestion
+                        return (suggestion, try worker(input))
+                    }.value
+                    guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
+                    project.pages[current].suggestedPageType = analysis.0
+                    project.pages[current].layoutRegions = analysis.1
+                    project.pages[current].reviewReasons.removeAll { $0 == "pageType" || $0 == "furnitureAnalysis" }
+                    if snapshot.pageTypeOverride == nil && (analysis.0 == .cover || analysis.0 == .frontispiece) { project.pages[current].reviewReasons.append("pageType") }
+                    if snapshot.result == nil { project.pages[current].needsReview = !project.pages[current].reviewReasons.isEmpty }
+                } catch {
+                    guard project.id == projectID, let current = project.pages.firstIndex(where: { $0.id == id }), project.pages[current] == snapshot else { continue }
+                    if !project.pages[current].reviewReasons.contains("furnitureAnalysis") { project.pages[current].reviewReasons.append("furnitureAnalysis") }
+                    project.pages[current].needsReview = true
+                    failures += 1
+                }
+                PageReview.assess(&project.pages)
+                if store != nil && !saveNow() { return }
+            }
+            if failures > 0 { error = "\(failures)ページの画像を解析できませんでした。既存の内容を保持し、要確認にしました。" }
+            scheduleSave()
+        }
+    }
+    func reassessPageEvidence() {
+        guard !isBusy else { return }
+        PageReview.assess(&project.pages)
+        scheduleSave()
+    }
     func retrySelected() { guard let i = selectedIndex else { return }; project.pages[i].status = .pending; project.pages[i].reviewConfirmed = false; scheduleSave() }
     func retryErrors() { for i in project.pages.indices where project.pages[i].status == .failed { project.pages[i].status = .pending }; scheduleSave() }
     func moveSelected(_ delta: Int) {
         guard let i = selectedIndex else { return }; let destination = i + delta
         guard project.pages.indices.contains(destination) else { return }
         project.pages.swapAt(i, destination)
-        for n in project.pages.indices { project.pages[n].order = n }; scheduleSave()
+        for n in project.pages.indices { project.pages[n].order = n }; PageReview.assess(&project.pages); scheduleSave()
     }
     func toggleSelectedExclusion() {
         guard !isBusy, let i = selectedIndex else { return }
