@@ -42,7 +42,7 @@ final class ProjectViewModel: ObservableObject {
             case .all: true
             case .pending: page.status == .pending || page.status == .processing
             case .completed: page.status == .completed
-            case .review: page.needsReview
+            case .review: page.isReviewTarget
             case .failed: page.status == .failed
             }
         }
@@ -50,6 +50,46 @@ final class ProjectViewModel: ObservableObject {
     var selectedIndex: Int? { project.pages.firstIndex { $0.id == selectedID } }
     var completedCount: Int { project.pages.filter { $0.status == .completed }.count }
     var remainingCount: Int { project.pages.filter { $0.status == .pending }.count }
+    var reviewCount: Int { project.pages.filter(\.isReviewTarget).count }
+
+    enum ReviewDirection { case previous, next }
+
+    private func reviewDestination(_ direction: ReviewDirection) -> UUID? {
+        let pages = project.pages
+        guard !pages.isEmpty else { return nil }
+        guard let selectedIndex else {
+            return (direction == .next ? pages : pages.reversed()).first(where: \.isReviewTarget)?.id
+        }
+        guard pages.count > 1 else { return nil }
+        for offset in 1..<pages.count {
+            let index = direction == .next
+                ? (selectedIndex + offset) % pages.count
+                : (selectedIndex - offset + pages.count) % pages.count
+            if pages[index].isReviewTarget { return pages[index].id }
+        }
+        return nil
+    }
+    func canNavigateReview(_ direction: ReviewDirection) -> Bool {
+        !isBusy && reviewDestination(direction) != nil
+    }
+    func navigateReview(_ direction: ReviewDirection) {
+        guard !isBusy, let destination = reviewDestination(direction) else { return }
+        if !filteredPages.contains(where: { $0.id == destination }) { filter = .all }
+        selectedID = destination
+    }
+    var canConfirmSelected: Bool {
+        guard !isBusy, let index = selectedIndex else { return false }
+        let page = project.pages[index]
+        return page.isReviewTarget && page.status == .completed && page.result != nil && !page.reviewReasons.contains("response")
+    }
+    func confirmSelected() {
+        guard canConfirmSelected, let index = selectedIndex else { return }
+        let next = filter == .review ? reviewDestination(.next) : nil
+        project.pages[index].reviewConfirmed = true
+        project.pages[index].needsReview = false
+        if filter == .review { selectedID = next }
+        scheduleSave()
+    }
 
     func newProject() {
         guard !isBusy else { error = "処理を終えてから切り替えてください。"; return }
