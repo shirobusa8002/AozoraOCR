@@ -17,7 +17,7 @@ struct PageReview {
     private static func evidence(_ page: OCRPage, matching text: String) -> [Evidence] {
         // Stored candidate coordinates describe the original upright scan. After a
         // manual crop or rotation those coordinates may no longer describe the OCR page.
-        guard page.rotation % 360 == 0, abs(page.deskewAngle) <= 0.5,
+        guard !page.reviewReasons.contains("furnitureAnalysis"), page.rotation % 360 == 0, abs(page.deskewAngle) <= 0.5,
               page.crop.width > 0, page.crop.height > 0 else { return [] }
         let wanted = normalized(text)
         guard !wanted.isEmpty else { return [] }
