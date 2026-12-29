@@ -29,4 +29,49 @@ struct OCRTransportTests {
         #expect(response.rawResponse == "invalid json 3")
         #expect(await attempts.count == 3)
     }
+    @Test func payloadIsValidAndEmbedsPreparedJPEG() async throws {
+        let width = 32, height = 48
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try #require(context.makeImage())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil); #expect(CGImageDestinationFinalize(destination))
+        let page = OCRPage(sourceURL: url, order: 0)
+        let expected = try ImageProcessor().prepareImage(page: page, settings: OCRSettings())
+        let client = LMStudioClient(transport: { request in
+            #expect(request.url?.host == "127.0.0.1")
+            let data = try #require(request.httpBody)
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(json["model"] as? String == OCRSettings().model)
+            let messages = try #require(json["messages"] as? [[String: Any]])
+            let contents = try #require(messages.last?["content"] as? [[String: Any]])
+            let imageURL = try #require(contents.last?["image_url"] as? [String: String])
+            let value = try #require(imageURL["url"])
+            let prefix = "data:image/jpeg;base64,"
+            #expect(value.hasPrefix(prefix))
+            #expect(Data(base64Encoded: String(value.dropFirst(prefix.count))) == expected)
+            let response = OCRResult(pageType: .body, blocks: [TextBlock(type: .paragraph, text: "本文")])
+            let resultData = try JSONEncoder().encode(response)
+            return try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": String(decoding: resultData, as: UTF8.self)], "finish_reason": "stop"]]])
+        })
+        var settings = OCRSettings(); settings.endpoint = "http://localhost:1234"
+        let response = try await client.recognize(page: page, settings: settings)
+        #expect(response.result?.blocks.first?.text == "本文")
+    }
+    @Test func sharedSessionDisablesProxiesAndRemoteEndpointRemainsBlocked() async throws {
+        let first = LMStudioClient.defaultSession
+        #expect(first === LMStudioClient.defaultSession)
+        let proxy = try #require(first.configuration.connectionProxyDictionary)
+        #expect(proxy["HTTPEnable"] as? Int == 0)
+        #expect(proxy["HTTPSEnable"] as? Int == 0)
+        #expect(proxy["SOCKSEnable"] as? Int == 0)
+        let client = LMStudioClient(transport: { _ in Issue.record("Remote endpoint must not reach transport"); return Data() })
+        var settings = OCRSettings(); settings.endpoint = "http://example.com:1234"
+        do { _ = try await client.checkConnection(settings: settings); Issue.record("Remote endpoint accepted") }
+        catch LMStudioError.invalidEndpoint { }
+        catch { Issue.record("Unexpected error: \(error)") }
+    }
+
 }
