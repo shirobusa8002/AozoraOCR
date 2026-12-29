@@ -255,6 +255,12 @@ final class ProjectViewModel: ObservableObject {
         project.pages.swapAt(i, destination)
         for n in project.pages.indices { project.pages[n].order = n }; scheduleSave()
     }
+    func toggleSelectedExclusion() {
+        guard !isBusy, let i = selectedIndex else { return }
+        project.pages[i].status = project.pages[i].status == .excluded ? (project.pages[i].result == nil ? .pending : .completed) : .excluded
+        PageReview.assess(&project.pages)
+        scheduleSave()
+    }
     func setPageType(_ type: PageType?) {
         guard !isBusy, let i = selectedIndex else { return }
         project.pages[i].pageTypeOverride = type

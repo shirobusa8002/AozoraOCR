@@ -78,7 +78,7 @@ struct ContentView: View {
             }
             HStack {
                 Button("↑") { model.moveSelected(-1) }.disabled(model.selectedIndex == nil).help("選択ページを上へ移動"); Button("↓") { model.moveSelected(1) }.disabled(model.selectedIndex == nil).help("選択ページを下へ移動")
-                Button(model.selectedIndex.map { model.project.pages[$0].status == .excluded } == true ? "再包含" : "出力から除外") { if let i = model.selectedIndex { model.project.pages[i].status = model.project.pages[i].status == .excluded ? (model.project.pages[i].result == nil ? .pending : .completed) : .excluded } }.disabled(model.selectedIndex == nil).help("ページをOCRと書き出しから除外、または再包含")
+                Button(model.selectedIndex.map { model.project.pages[$0].status == .excluded } == true ? "除外を解除" : "出力から除外") { model.toggleSelectedExclusion() }.disabled(model.selectedIndex == nil).help("ページをOCRと書き出しから除外、または再包含")
                 Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
             }.disabled(model.isBusy)
         }.padding(8)
@@ -96,7 +96,7 @@ struct ContentView: View {
                 HStack {
                     let effective = page.pageTypeOverride ?? page.suggestedPageType ?? page.result?.pageType ?? .unknown
                     Text("種別: \(pageTypeName(effective))").font(.caption)
-                    if page.pageTypeOverride == nil && page.suggestedPageType != nil { Text("画像からの候補・要確認").font(.caption).foregroundStyle(.orange) }
+                    if page.pageTypeOverride == nil && page.suggestedPageType != nil && page.needsReview && page.reviewReasons.contains("pageType") { Text("画像からの候補・要確認").font(.caption).foregroundStyle(.orange) }
                     Picker("種別を訂正", selection: Binding<PageType?>(get: { model.project.pages[index].pageTypeOverride }, set: { model.setPageType($0) })) {
                         Text("自動判定").tag(Optional<PageType>.none)
                         ForEach([PageType.body, .chapter, .illustration, .blank, .cover, .frontispiece, .unknown], id: \.rawValue) { type in Text(pageTypeName(type)).tag(Optional(type)) }
@@ -206,7 +206,7 @@ struct ContentView: View {
                     ForEach(candidates, id: \.self) { candidate in
                         HStack {
                             Text(candidate).lineLimit(1)
-                            Text(imageCandidates.contains(candidate) ? "画像と一致" : "画像の対応未確認").font(.caption2).foregroundStyle(.secondary)
+                            Text(imageCandidates.contains(where: { normalizeFurniture($0) == normalizeFurniture(candidate) }) ? "画像認識と文字一致" : "画像の対応未確認").font(.caption2).foregroundStyle(.secondary)
                             Spacer()
                             Text(model.project.pages[index].restoredTexts.contains(candidate) ? "復元" : model.project.pages[index].excludedTexts.contains(candidate) ? "除外" : model.project.pages[index].heldTexts.contains(candidate) ? "保留" : "自動除外").font(.caption)
                             Menu("変更") {
@@ -223,6 +223,9 @@ struct ContentView: View {
                 }.disabled(model.isBusy)
             }.padding(8)
         } else { ContentUnavailableView("OCR結果", systemImage: "text.page", description: Text("画像を追加してページを選択してください。")) .frame(maxWidth: .infinity, maxHeight: .infinity) }
+    }
+    private func normalizeFurniture(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
     }
     private func pageTypeName(_ type: PageType) -> String {
         switch type {
