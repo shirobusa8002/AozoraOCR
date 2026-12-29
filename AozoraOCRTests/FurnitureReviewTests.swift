@@ -90,10 +90,10 @@ struct FurnitureReviewTests {
     @Test func detectsAndRecognizesIndependentUpperGroups() throws {
         let image = NSImage(size: NSSize(width: 1200, height: 1700))
         image.lockFocus(); NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 1200, height: 1700).fill()
-        let font = NSFont.systemFont(ofSize: 44)
+        let font = NSFont(name: "Hiragino Kaku Gothic ProN", size: 30) ?? NSFont.systemFont(ofSize: 30)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
         ("101" as NSString).draw(at: NSPoint(x: 100, y: 1570), withAttributes: attributes)
-        ("BOOK TITLE" as NSString).draw(at: NSPoint(x: 700, y: 1570), withAttributes: attributes)
+        ("検証用の書名" as NSString).draw(at: NSPoint(x: 700, y: 1570), withAttributes: attributes)
         image.unlockFocus()
         let tiff = try #require(image.tiffRepresentation)
         let bitmap = try #require(NSBitmapImageRep(data: tiff))
@@ -103,11 +103,11 @@ struct FurnitureReviewTests {
         try jpeg.write(to: url)
         var original = try #require(ImageProcessor().importPages(urls: [url]).first)
         original.deskewAngle = 0.25
-        original.result = OCRResult(pageType: .body, pageNumber: "101", runningHeaders: ["BOOK TITLE"])
+        original.result = OCRResult(pageType: .body, pageNumber: "101", runningHeaders: ["検証用の書名"])
         let candidates = original.layoutRegions.filter { $0.kind == "topCandidate" }
         #expect(candidates.count == 2)
         let recognized = try FurnitureRecognizer().recognize(page: original).compactMap(\.text)
         #expect(recognized.contains("101"))
-        #expect(recognized.contains("BOOK TITLE"))
+        #expect(recognized.contains("検証用の書名"))
     }
 }
