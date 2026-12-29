@@ -36,7 +36,11 @@ struct ImageProcessor: Sendable {
                     let intersection = region.rect.intersection(crop)
                     guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return nil }
                     // An upper candidate cut by the gutter cannot safely be linked to text.
-                    if region.kind == "topCandidate" && intersection != region.rect { return nil }
+                    if region.kind == "topCandidate" {
+                        let tolerance: CGFloat = 1e-9
+                        guard region.rect.minX >= crop.minX - tolerance, region.rect.maxX <= crop.maxX + tolerance,
+                              region.rect.minY >= crop.minY - tolerance, region.rect.maxY <= crop.maxY + tolerance else { return nil }
+                    }
                     return LayoutRegion(rect: intersection, kind: region.kind, needsReview: region.needsReview)
                 }
                 p.deskewAngle = detectedSkew
@@ -75,6 +79,15 @@ struct ImageProcessor: Sendable {
                         var right = left
                         func appendGroup(_ l: Int, _ r: Int) {
                             guard r > l else { return }
+                            // Reject fragments belonging to a vertically continuing body column.
+                            // A genuine margin label must have clear space above and below.
+                            let clearance = max(4, (end - top) * 3)
+                            let above = max(0, top - clearance)..<top
+                            let below = end..<min(h, end + clearance)
+                            let hasAdjacentInk = (Array(above) + Array(below)).contains { y in
+                                (l...r).reduce(0) { $0 + (pixels[y * w + $1] < 180 ? 1 : 0) } >= 2
+                            }
+                            guard !hasAdjacentInk else { return }
                             regions.append(LayoutRegion(rect: CGRect(x: CGFloat(l) / CGFloat(w), y: CGFloat(top) / CGFloat(h), width: CGFloat(r - l + 1) / CGFloat(w), height: CGFloat(end - top) / CGFloat(h)), kind: "topCandidate", needsReview: true))
                         }
                         for x in activeX.dropFirst() {
