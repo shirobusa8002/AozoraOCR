@@ -60,9 +60,12 @@ private final class InferenceProcess: @unchecked Sendable {
         process.standardError = errors
         let logger = log
         for pipe in [output, errors] {
+            let descriptor = pipe.fileHandleForReading.fileDescriptor
             pipe.fileHandleForReading.readabilityHandler = { handle in
-                if let data = try? handle.read(upToCount: 65_536), !data.isEmpty { logger.append(data) }
-                else { handle.readabilityHandler = nil }
+                var buffer = [UInt8](repeating: 0, count: 16_384)
+                let count = Darwin.read(descriptor, &buffer, buffer.count)
+                if count > 0 { logger.append(Data(buffer.prefix(count))) }
+                else if count == 0 { handle.readabilityHandler = nil }
             }
         }
         do { try process.run() }
@@ -77,7 +80,11 @@ private final class InferenceProcess: @unchecked Sendable {
     }
     func requestStop() { try? lifetime.fileHandleForWriting.close() }
     func waitForExit() async {
-        await Task.detached { self.process.waitUntilExit(); self.finish() }.value
+        await Task.detached {
+            // Foundation's waitUntilExit can miss a run-loop notification for a fast exit.
+            while self.process.isRunning { try? await Task.sleep(for: .milliseconds(25)) }
+            self.finish()
+        }.value
     }
     private func finish() {
         output.fileHandleForReading.readabilityHandler = nil

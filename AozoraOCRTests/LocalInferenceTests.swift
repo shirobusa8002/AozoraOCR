@@ -108,6 +108,23 @@ struct LocalInferenceTests {
         await engine.stop()
         #expect(await engine.currentState() == .stopped)
     }
+    @Test func largeDiagnosticOutputDoesNotBlockStartup() async throws {
+        let fixture = try InferenceFixture()
+        defer { fixture.remove() }
+        let ready = fixture.directory.appendingPathComponent("ready")
+        let script = "#!/bin/sh\ncd \"" + fixture.directory.path + "\"\n/bin/dd if=/dev/zero bs=65536 count=32 >&2 2>/dev/null\ntouch ready\nexec /bin/sleep 60\n"
+        try Data(script.utf8).write(to: fixture.directory.appendingPathComponent("llama-server"))
+        let engine = LocalInferenceEngine(runtimeDirectory: fixture.directory, startupTimeout: .seconds(5), probe: { request in
+            guard FileManager.default.fileExists(atPath: ready.path) else { throw URLError(.cannotConnectToHost) }
+            if request.url?.path == "/v1/models" { return Data("{\"data\":[{\"id\":\"aozora-muse-glimmer\"}]}".utf8) }
+            return Data("{}".utf8)
+        })
+        do {
+            _ = try await engine.ensureReady(configuration: fixture.config)
+            #expect(await engine.currentState() == .ready)
+        } catch { await engine.stop(); throw error }
+        await engine.stop()
+    }
     @Test func bindConflictRetriesWithNewProcess() async throws {
         let fixture = try InferenceFixture()
         defer { fixture.remove() }
