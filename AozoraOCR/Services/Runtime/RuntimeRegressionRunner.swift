@@ -61,7 +61,7 @@ actor RuntimeRegressionRunner {
         let worker = worker(runtime.directory, config)
         let clock = ContinuousClock()
         do {
-            if let baseline, baseline.status != .passed { throw LocalInferenceError.startup("基準ランタイムの検証に失敗したため候補を合格にできません。\n" + baseline.failures.joined(separator: "\n")) }
+            if let baseline { record.checks["baseline-passed"] = baseline.status == .passed }
             progress = "\(runtime.displayVersion): モデル読み込み"
             let start = clock.now; try await worker.load()
             record.loadSeconds = Self.seconds(start.duration(to: clock.now)); record.checks["load"] = true
@@ -77,12 +77,14 @@ actor RuntimeRegressionRunner {
                     let start = clock.now
                     let response = try await worker.recognize(page, settings)
                     guard let result = response.result else { throw LocalInferenceError.startup("検証原稿のJSON応答が不正です。") }
+                    let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    try encoder.encode(result).write(to: output.appendingPathComponent("\(fixture.id)-\(repetition + 1).json"), options: .atomic)
                     let metric = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: Self.seconds(start.duration(to: clock.now)))
                     record.pages.append(metric)
-                    guard RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: metric) else { throw LocalInferenceError.startup("\(fixture.id)の精度基準に不合格です。CER誤り数: \(metric.characterErrors)、ルビ: \(metric.rubyMatched)/\(metric.rubyExpected)") }
+                    if !RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: metric) { record.failures.append("\(fixture.id)の精度基準に不合格です。CER誤り数: \(metric.characterErrors)、ルビ: \(metric.rubyMatched)/\(metric.rubyExpected)、種別: \(result.pageType.rawValue)、ページ番号一致: \(result.pageNumber == fixture.expected.pageNumber)、柱一致: \(result.runningHeaders == fixture.expected.runningHeaders)。応答は検証レポートのフォルダに保存しました。") }
                     if let base = baseline?.pages.first(where: { $0.fixture == fixture.id }),
                        metric.characterErrors > base.characterErrors || metric.rubyMatched < base.rubyMatched || (base.blockTypesMatch && !metric.blockTypesMatch) {
-                        throw LocalInferenceError.startup("\(fixture.id)が現行ランタイムより悪化しました。")
+                        record.failures.append("\(fixture.id)が現行ランタイムより悪化しました。")
                     }
                     page.result = result; page.rawResponse = response.rawResponse; page.status = .completed
                     project.pages.append(page); try projectStore.save(project)
@@ -94,7 +96,7 @@ actor RuntimeRegressionRunner {
                         try text.write(to: url, atomically: true, encoding: .utf8)
                         guard try String(contentsOf: url, encoding: .utf8) == text else { throw LocalInferenceError.startup("書き出しの読み戻しが一致しません。") }
                     }
-                    record.checks["ocr-and-accuracy"] = true; record.checks["save-reload-export"] = true
+                    record.checks["ocr-and-accuracy"] = record.failures.isEmpty; record.checks["save-reload-export"] = true
                     record.memorySamples.append(await worker.memory()); try store.save(record)
                 }
             }
@@ -115,7 +117,10 @@ actor RuntimeRegressionRunner {
             try await worker.load(); await worker.stop(); try await worker.load()
             record.checks["release-reload"] = true
             record.memorySamples.append(await worker.memory())
-            record.status = .passed
+            if let baseline, baseline.status != .passed {
+                record.failures.append("基準ランタイムが不合格のため候補を合格にできません。\n" + baseline.failures.joined(separator: "\n"))
+            }
+            record.status = record.failures.isEmpty ? .passed : .failed
         } catch {
             record.status = .failed; record.failures.append(Task.isCancelled ? "検証をキャンセルしました。" : error.localizedDescription)
         }

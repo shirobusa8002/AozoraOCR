@@ -59,6 +59,7 @@ struct RuntimePageMetric: Codable, Equatable, Sendable {
     let blockTypesMatch: Bool
 }
 struct RuntimeValidationRecord: Codable, Equatable, Sendable {
+    static let requiredChecks = ["load", "ocr-and-accuracy", "save-reload-export", "cancel", "timeout", "unexpected-exit", "release-reload"]
     let runtimeID: String
     let context: RuntimeValidationContext
     var status: RuntimeValidationStatus
@@ -90,6 +91,10 @@ struct RuntimeValidationStore: Sendable {
     func status(for id: String, context: RuntimeValidationContext) -> RuntimeValidationStatus {
         guard let record = record(for: id), record.runtimeID == id, record.context == context else { return .unverified }
         // A process interrupted during validation must never appear to still be testing after restart.
+        if record.status == .passed {
+            guard record.completedAt != nil, record.failures.isEmpty, record.pages.count >= 3,
+                  RuntimeValidationRecord.requiredChecks.allSatisfy({ record.checks[$0] == true }) else { return .unverified }
+        }
         return record.status == .running ? .unverified : record.status
     }
     static func validID(_ value: String) -> Bool {
