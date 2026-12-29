@@ -8,7 +8,7 @@ func makeRuntimeFixture() throws -> (URL, RuntimeManifest) {
     var files: [String: String] = [:]
     for name in RuntimeManifest.requiredFiles {
         let url = directory.appendingPathComponent(name)
-        try Data(name.utf8).write(to: url)
+        try Data((name == "llama.cpp-revision.txt" ? RuntimeManifest.bundledCommit + "\n" : name).utf8).write(to: url)
         files[name] = try RuntimeManifest.sha256(url)
     }
     let manifest = RuntimeManifest(schemaVersion: 1, id: "b13743-test", tag: "b13743", commit: RuntimeManifest.bundledCommit,

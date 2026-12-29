@@ -40,10 +40,34 @@ actor RuntimeRegressionRunner {
         guard !isRunning else { throw LocalInferenceError.startup("回帰テストは既に実行中です。") }
         isRunning = true; defer { isRunning = false; progress = "" }
         let root = store.directory.appendingPathComponent("Reports/\(UUID().uuidString)")
-        let base = try await evaluate(runtime: baseline, config: config, settings: settings, corpus: corpus, store: store,
+        let inputs = root.appendingPathComponent("Inputs")
+        func snapshot(_ runtime: RuntimeDescriptor, name: String) throws -> RuntimeDescriptor {
+            guard let manifest = runtime.manifest else { throw LocalInferenceError.startup("検証用のマニフェストがありません。") }
+            let destination = inputs.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            for file in RuntimeManifest.requiredFiles + [RuntimeManifest.fileName] {
+                try FileManager.default.copyItem(at: runtime.directory.appendingPathComponent(file), to: destination.appendingPathComponent(file))
+            }
+            try manifest.verifyFiles(in: destination)
+            return try RuntimeDescriptor.load(directory: destination, origin: runtime.origin)
+        }
+        let frozenBaseline = try snapshot(baseline, name: "baseline")
+        let frozenCandidate = try snapshot(candidate, name: "candidate")
+        defer {
+            try? FileManager.default.removeItem(at: inputs.appendingPathComponent("baseline"))
+            try? FileManager.default.removeItem(at: inputs.appendingPathComponent("candidate"))
+        }
+        let corpusDestination = inputs.appendingPathComponent("Corpus")
+        try FileManager.default.createDirectory(at: corpusDestination, withIntermediateDirectories: true)
+        for file in Set(corpus.fixtures.map(\.image) + ["fixtures.json"]) {
+            try FileManager.default.copyItem(at: corpus.directory.appendingPathComponent(file), to: corpusDestination.appendingPathComponent(file))
+        }
+        let frozenCorpus = try RuntimeRegressionCorpus.load(directory: corpusDestination)
+        guard frozenCorpus.fingerprint == corpus.fingerprint else { throw LocalInferenceError.startup("原稿が検証開始時に変更されました。") }
+        let base = try await evaluate(runtime: frozenBaseline, config: config, settings: settings, corpus: frozenCorpus, store: store,
                                       output: root.appendingPathComponent("baseline"), baseline: nil)
         try Task.checkCancellation()
-        return try await evaluate(runtime: candidate, config: config, settings: settings, corpus: corpus, store: store,
+        return try await evaluate(runtime: frozenCandidate, config: config, settings: settings, corpus: frozenCorpus, store: store,
                                   output: root.appendingPathComponent("candidate"), baseline: base)
     }
     private func evaluate(runtime: RuntimeDescriptor, config: LocalModelConfiguration, settings: OCRSettings, corpus: RuntimeRegressionCorpus,
@@ -67,6 +91,7 @@ actor RuntimeRegressionRunner {
             record.loadSeconds = Self.seconds(start.duration(to: clock.now)); record.checks["load"] = true
             record.memorySamples.append(await worker.memory())
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: runtime.directory.appendingPathComponent(RuntimeManifest.fileName), to: output.appendingPathComponent(RuntimeManifest.fileName))
             let projectStore = try ProjectStore(url: output.appendingPathComponent("verification.aozoraocr"), create: true)
             var project = BookProject(); project.settings = settings
             for repetition in 0..<3 {

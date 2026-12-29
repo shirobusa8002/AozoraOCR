@@ -14,8 +14,17 @@ build_number=0
 cache="$repo_dir/.build/inference"
 source_dir="$cache/llama.cpp-$revision"
 output="${1:-$cache/runtime}"
+if [[ "$revision" != 7635c1fd4ea1183536bbefe7bf1f2d5aafafdad9 || "$tag" != b13743 || "$source_sha" != d8a956f315a190fd25b1f11103a8394b1009d05fa18d63715731d25c4039fd92 ]]; then
+    [[ $# -gt 0 ]] || { echo '候補ランタイムには別の出力先が必要です。' >&2; exit 1; }
+    python3 -c 'import os,sys; sys.exit(os.path.realpath(sys.argv[1]) == os.path.realpath(sys.argv[2]))' "$output" "$cache/runtime" || {
+        echo '候補ランタイムで同梱用キャッシュを上書きできません。' >&2; exit 1;
+    }
+fi
 architectures="${INFERENCE_ARCHS:-arm64 x86_64}"
 cmake_bin="${CMAKE:-cmake}"
+if [[ -z "${CMAKE:-}" ]] && ! command -v cmake >/dev/null && [[ -x "$repo_dir/.build/tools/bin/cmake" ]]; then
+    cmake_bin="$repo_dir/.build/tools/bin/cmake"
+fi
 command -v "$cmake_bin" >/dev/null || { echo 'CMake 3.14以上が必要です。CMAKEで実行ファイルを指定できます。' >&2; exit 1; }
 mkdir -p "$cache" "$output"
 if [[ ! -f "$source_dir/CMakeLists.txt" ]]; then

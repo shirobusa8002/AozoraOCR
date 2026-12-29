@@ -56,6 +56,8 @@ struct RuntimeManifest: Codable, Equatable, Sendable {
             guard properties.isRegularFile == true, properties.isSymbolicLink != true,
                   try Self.sha256(url) == expected else { throw LocalInferenceError.startup("ランタイムのファイルが破損・変更されています: \(name)") }
         }
+        let revision = try String(contentsOf: directory.appendingPathComponent("llama.cpp-revision.txt"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard revision == commit else { throw LocalInferenceError.startup("マニフェストとリビジョン情報が一致しません。") }
     }
 }
 

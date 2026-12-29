@@ -79,7 +79,7 @@ extension RuntimeRegressionTests {
                     if settings.timeout < 0.01 { throw OCRClientError.disconnected("test timeout") }
                     try await Task.sleep(for: .milliseconds(250))
                     var result = expected
-                    if regress && directory == candidateURL { result.blocks[0].text += "x" }
+                    if regress && directory.lastPathComponent == "candidate" { result.blocks[0].text += "x" }
                     return OCRResponse(result: result, rawResponse: "{}", needsReview: false)
                 }, stop: { await trace.stop(id) }, interrupt: { await trace.stop(id); return true }, memory: { 1234 })
             })
