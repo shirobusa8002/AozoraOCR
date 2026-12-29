@@ -60,6 +60,24 @@ struct ParagraphReconstructorTests {
         let multiple = try ParagraphReconstructor.reconstruct(page: page(url, blocks: [TextBlock(type: .paragraph, text: "  " + String(repeating: line, count: 6))]))
         #expect(multiple.result.blocks.first?.text.hasPrefix("  ") == true)
     }
+    @Test func existingBoundaryBeatsEarlierSentenceEnding() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let original = String(repeating: "文", count: 10) + "。" + String(repeating: "文", count: 6) + "。"
+        let input = page(url, blocks: [TextBlock(type: .paragraph, text: original), TextBlock(type: .paragraph, text: String(repeating: "文", count: 54))])
+        let output = try ParagraphReconstructor.reconstruct(page: input)
+        #expect(output.result.blocks.first?.text == "　" + original)
+        #expect(output.needsReview)
+    }
+    @Test func unsupportedParticleBoundaryIsPreservedAndFlagged() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let first = String(repeating: "文", count: 23) + "。"
+        let second = "に、" + String(repeating: "文", count: 46)
+        let input = page(url, blocks: [TextBlock(type: .paragraph, text: first), TextBlock(type: .paragraph, text: second)])
+        let output = try ParagraphReconstructor.reconstruct(page: input)
+        #expect(output.result.blocks.contains { $0.text.hasPrefix("に、") })
+        #expect(output.needsReview)
+        #expect(output.diagnostics.contains { $0.contains("既存境界") })
+    }
     @Test func equallyPlausibleBoundariesRequireReview() throws {
         let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
         let text = String(repeating: "文", count: 10) + "。文。" + String(repeating: "文", count: 59)
