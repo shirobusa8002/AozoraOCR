@@ -60,7 +60,16 @@ archs="$(/usr/bin/lipo -archs "$built_app/Contents/MacOS/$executable")"
 case " $archs " in *' arm64 '*) ;; *) printf '%s\n' 'arm64 が含まれていません。' >&2; exit 1 ;; esac
 case " $archs " in *' x86_64 '*) ;; *) printf '%s\n' 'x86_64 が含まれていません。' >&2; exit 1 ;; esac
 
-/usr/bin/codesign --force --deep --sign - "$built_app"
+for executable in llama-server inference-supervisor; do
+    runtime_executable="$built_app/Contents/Resources/Inference/$executable"
+    [[ -x "$runtime_executable" ]] || { printf '推論実行ファイルがありません: %s\n' "$executable" >&2; exit 1; }
+    /usr/bin/lipo -verify_arch arm64 x86_64 "$runtime_executable"
+    if /usr/bin/otool -L "$runtime_executable" | grep '^[[:space:]]' | grep -Ev '^[[:space:]]+(/usr/lib/|/System/Library/)' >/dev/null; then
+        printf '推論ランタイムに外部ライブラリへの参照があります: %s\n' "$executable" >&2; exit 1
+    fi
+    /usr/bin/codesign --force --sign - "$runtime_executable"
+done
+/usr/bin/codesign --force --sign - "$built_app"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$built_app"
 
 image_root="$stage_dir/image-root"

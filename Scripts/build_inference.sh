@@ -39,6 +39,9 @@ for executable in llama-server inference-supervisor; do
     chmod +x "$output/$executable"
 done
 cp "$source_dir/LICENSE" "$output/llama.cpp-LICENSE.txt"
+# CMake aggregates the licenses of the dependencies actually linked into this build.
+sed -e '1,3d' -e '/^nullptr$/,$d' -e 's/^R"=L=(//' -e 's/)=L="[,]*$//' \
+    "$cache/build-${architectures%% *}/license.cpp" > "$output/llama.cpp-NOTICES.txt"
 printf '%s\n' "$revision" > "$output/llama.cpp-revision.txt"
 for executable in llama-server inference-supervisor; do
     # All inference libraries must be statically linked into the executable.

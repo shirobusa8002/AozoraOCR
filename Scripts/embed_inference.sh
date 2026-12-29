@@ -16,7 +16,7 @@ for executable in llama-server inference-supervisor; do
 done
 destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Inference"
 mkdir -p "$destination"
-for file in llama-server inference-supervisor llama.cpp-LICENSE.txt llama.cpp-revision.txt; do
+for file in llama-server inference-supervisor llama.cpp-LICENSE.txt llama.cpp-NOTICES.txt llama.cpp-revision.txt; do
     cp "$runtime/$file" "$destination/$file"
 done
 for executable in llama-server inference-supervisor; do
