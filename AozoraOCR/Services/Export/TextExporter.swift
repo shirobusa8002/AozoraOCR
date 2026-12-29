@@ -23,7 +23,9 @@ struct TextExporter {
                 }
                 let previousBlock = previous?.blocks.last
                 let endsSentence = previousBlock?.text.last.map { "。！？!?」』".contains($0) } ?? true
-                let join = index == 0 && previous?.continuesToNextPage == true && result.continuesFromPreviousPage && previousPage != nil && previousBlock?.type != .heading && previousBlock?.type != .subheading && !endsSentence && page.heldTexts.isEmpty && page.restoredTexts.isEmpty && block.type != .heading && block.type != .subheading && !text.hasPrefix("　") && !output.isEmpty
+                let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let independentDialogue = (trimmed.first == "「" && trimmed.last == "」") || (trimmed.first == "『" && trimmed.last == "』")
+                let join = index == 0 && previous?.continuesToNextPage == true && result.continuesFromPreviousPage && previousPage != nil && previousBlock?.type != .heading && previousBlock?.type != .subheading && !endsSentence && page.heldTexts.isEmpty && page.restoredTexts.isEmpty && block.type != .heading && block.type != .subheading && !text.hasPrefix("　") && !independentDialogue && !output.isEmpty
                 if join { output[output.count - 1] += formatted } else { output.append(formatted) }
             }
             previous = result; previousPage = page
