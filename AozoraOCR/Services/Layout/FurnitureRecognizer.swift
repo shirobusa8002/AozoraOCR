@@ -9,7 +9,7 @@ struct FurnitureRecognizer: Sendable {
         var regions = page.layoutRegions
         guard let result = page.result, !result.runningHeaders.isEmpty || result.pageNumber != nil,
               (page.pageTypeOverride ?? page.suggestedPageType ?? result.pageType) == .body,
-              page.rotation % 360 == 0, abs(page.deskewAngle) < 0.05,
+              page.rotation % 360 == 0, abs(page.deskewAngle) <= 0.5,
               page.crop.width > 0, page.crop.height > 0 else {
             for index in regions.indices where regions[index].kind == "topCandidate" { regions[index].text = nil }
             return regions
