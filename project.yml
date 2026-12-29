@@ -13,7 +13,12 @@ targets:
   AozoraOCR:
     type: application
     platform: macOS
-    sources: [AozoraOCR]
+    sources:
+      - path: AozoraOCR
+        excludes: [Resources/RuntimeFixtures]
+      - path: AozoraOCR/Resources/RuntimeFixtures
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: jp.aozoraocr.app

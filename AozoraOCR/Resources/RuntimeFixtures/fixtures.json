@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "fixtures": [{
+    "id": "vertical-book-page",
+    "image": "vertical.jpg",
+    "maximumCharacterErrors": 2,
+    "expected": {
+      "pageType": "chapter",
+      "pageNumber": "128",
+      "runningHeaders": ["星の降る夜"],
+      "blocks": [
+        {"type": "heading", "text": "第一章　旅立ち"},
+        {"type": "paragraph", "text": "　その日の朝、僕は｜星空《ほしぞら》を見上げた。"},
+        {"type": "dialogue", "text": "「もう、こんな時間か……」"},
+        {"type": "paragraph", "text": "　窓の向こうには、静かな海が広がっていた。"}
+      ],
+      "continuesFromPreviousPage": false,
+      "continuesToNextPage": false,
+      "uncertainTexts": []
+    }
+  }]
+}

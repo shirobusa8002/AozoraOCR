@@ -20,7 +20,7 @@ final class RuntimeUpdateViewModel: ObservableObject {
             let context = try await Task.detached {
                 let urls = try config.resolve()
                 try manifest.verifyFiles(in: runtime.directory)
-                return try RuntimeValidationContext.make(manifest: manifest, model: urls.model, projector: urls.projector, settings: settings, fixturesFingerprint: "aozora-ocr-fixtures-v1")
+                return try RuntimeValidationContext.make(manifest: manifest, model: urls.model, projector: urls.projector, settings: settings, fixturesFingerprint: RuntimeRegressionCorpus.load().fingerprint)
             }.value
             validationStatus = RuntimeValidationStore().status(for: manifest.id, context: context)
             validationDetails = "\(context.environment.chip) / \(context.environment.architecture) / \(context.environment.osVersion)"
