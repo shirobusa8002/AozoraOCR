@@ -60,6 +60,17 @@ struct ReviewNavigationTests {
             #expect(model.project == before)
         }
     }
+    @Test func completedProofreadPageCanBeConfirmedWithoutWarning() {
+        let model = ProjectViewModel()
+        var normal = page(0, review: false); normal.isProofread = true
+        model.project.pages = [normal]; model.selectedID = normal.id
+        #expect(model.canConfirmSelected)
+        model.confirmSelected()
+        #expect(model.project.pages[0].reviewConfirmed)
+        #expect(model.project.pages[0].result == normal.result)
+        #expect(model.project.pages[0].isProofread)
+        #expect(model.project.pages[0].reviewReasons == normal.reviewReasons)
+    }
     @Test func confirmInReviewFilterSelectsNextAndPreservesData() {
         let model = ProjectViewModel()
         var first = page(0); first.isProofread = true; first.reviewReasons = ["paragraph", "model"]
