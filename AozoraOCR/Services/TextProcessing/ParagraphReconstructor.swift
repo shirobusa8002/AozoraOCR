@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import ImageIO
 
 struct ParagraphReconstruction: Sendable {
     var result: OCRResult
@@ -22,8 +21,7 @@ struct ParagraphReconstructor: Sendable {
             return ParagraphReconstruction(result: original, changed: false, needsReview: false, diagnostics: ["本文以外のページは変更しません。"])
         }
         var settings = OCRSettings(); settings.maxImageDimension = 1800
-        let data = try ImageProcessor().prepareImage(page: page, settings: settings)
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw ParagraphReconstructionError.imageUnreadable }
+        let image = try ImageProcessor().prepareCGImage(page: page, settings: settings)
         let width = image.width, height = image.height
         guard width > 50, height > 50 else { throw ParagraphReconstructionError.imageUnreadable }
         var pixels = [UInt8](repeating: 255, count: width * height)
