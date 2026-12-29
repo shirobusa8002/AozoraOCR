@@ -5,22 +5,22 @@ struct OCRResponse: Sendable {
     var rawResponse: String
     var needsReview: Bool
 }
-enum LMStudioError: LocalizedError {
+enum OCRClientError: LocalizedError {
     case invalidEndpoint, disconnected(String), server(String), modelMissing, invalidResponse
     var errorDescription: String? {
         switch self {
         case .invalidEndpoint: "接続先には HTTP のローカルホストだけを指定してください。"
-        case .disconnected(let detail): "LM Studio に接続できません。サーバーを起動してください: \(detail)"
-        case .server(let detail): "LM Studio エラー: \(detail)"
-        case .modelMissing: "指定モデルが見つかりません。LM Studio でモデルをロードしてください。"
-        case .invalidResponse: "LM Studio の応答を解析できません。"
+        case .disconnected(let detail): "推論サーバーに接続できません。状態を確認してください: \(detail)"
+        case .server(let detail): "推論サーバーエラー: \(detail)"
+        case .modelMissing: "指定モデルが見つかりません。サーバーで指定のモデルをロードしてください。"
+        case .invalidResponse: "推論サーバーの応答を解析できません。"
         }
     }
 }
 final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
-struct LMStudioClient: Sendable {
+struct OCRClient: Sendable {
     /// A single isolated session allows local HTTP connections to be reused across pages.
     static let defaultSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -29,22 +29,29 @@ struct LMStudioClient: Sendable {
     }()
     /// An injected transport enables deterministic local tests without changing endpoint validation.
     var transport: (@Sendable (URLRequest) async throws -> Data)? = nil
+    var bearerToken: String? = nil
     private func endpoint(_ settings: OCRSettings, path: String) throws -> URL {
-        guard var components = URLComponents(string: settings.endpoint), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host), components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else { throw LMStudioError.invalidEndpoint }
+        guard var components = URLComponents(string: settings.endpoint), components.scheme?.lowercased() == "http", let host = components.host?.lowercased(), ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host), components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else { throw OCRClientError.invalidEndpoint }
         if host == "localhost" { components.host = "127.0.0.1" }
-        guard let base = components.url else { throw LMStudioError.invalidEndpoint }
+        guard let base = components.url else { throw OCRClientError.invalidEndpoint }
         return base.appending(path: path)
     }
-    private func request(_ request: URLRequest) async throws -> Data {
+    private func request(_ input: URLRequest) async throws -> Data {
+        try Task.checkCancellation()
+        var request = input
+        if let bearerToken { request.setValue("Bearer " + bearerToken, forHTTPHeaderField: "Authorization") }
         if let transport { return try await transport(request) }
         do {
             let (data, response) = try await Self.defaultSession.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw LMStudioError.invalidResponse }
-            guard (200..<300).contains(http.statusCode) else { throw LMStudioError.server("HTTP \(http.statusCode): \(String(data: data.prefix(500), encoding: .utf8) ?? "")") }
+            guard let http = response as? HTTPURLResponse else { throw OCRClientError.invalidResponse }
+            guard (200..<300).contains(http.statusCode) else { throw OCRClientError.server("HTTP \(http.statusCode): \(String(data: data.prefix(500), encoding: .utf8) ?? "")") }
             return data
-        } catch let error as LMStudioError { throw error }
+        } catch let error as OCRClientError { throw error }
         catch is CancellationError { throw CancellationError() }
-        catch { throw LMStudioError.disconnected(error.localizedDescription) }
+        catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw OCRClientError.disconnected(error.localizedDescription)
+        }
     }
     func checkConnection(settings: OCRSettings) async throws -> [String] {
         let url = try endpoint(settings, path: "v1/models")
@@ -66,7 +73,7 @@ struct LMStudioClient: Sendable {
             let marker = "IMAGE_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
             let body: [String: Any] = ["model": settings.model, "temperature": settings.temperature, "max_tokens": settings.maxTokens, "stream": false, "reasoning_effort": "low", "response_format": ["type": "json_schema", "json_schema": ["name": "page", "strict": true, "schema": schema]], "messages": [["role": "system", "content": "Reasoning strength: 8."], ["role": "user", "content": [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + marker]]]]]]
             let template = try JSONSerialization.data(withJSONObject: body)
-            guard let range = template.range(of: Data(marker.utf8)) else { throw LMStudioError.invalidResponse }
+            guard let range = template.range(of: Data(marker.utf8)) else { throw OCRClientError.invalidResponse }
             let image = try ImageProcessor().prepareImage(page: page, settings: settings)
             let encoded = image.base64EncodedData()
             var data = Data(capacity: template.count - range.count + encoded.count)
@@ -88,3 +95,7 @@ struct LMStudioClient: Sendable {
         return OCRResponse(result: nil, rawResponse: raw, needsReview: true)
     }
 }
+
+// Source compatibility for existing integrations and tests.
+typealias LMStudioClient = OCRClient
+typealias LMStudioError = OCRClientError

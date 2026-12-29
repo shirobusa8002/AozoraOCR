@@ -28,7 +28,13 @@ struct OCRResult: Codable, Equatable, Sendable {
     var continuesToNextPage: Bool = false
     var uncertainTexts: [String] = []
 }
+enum InferenceBackend: String, Codable, CaseIterable, Sendable {
+    case embedded, external
+    var title: String { self == .embedded ? "内蔵推論" : "外部サーバー" }
+}
+
 struct OCRSettings: Codable, Equatable, Sendable {
+    var backend: InferenceBackend = .embedded
     var endpoint: String = "http://127.0.0.1:1234"
     var model: String = "huihui-muse-glimmer-1.5-30b-abliterated"
     var temperature: Double = 0
@@ -37,6 +43,22 @@ struct OCRSettings: Codable, Equatable, Sendable {
     var timeout: Double = 300
     var retries: Int = 2
     var promptVersion: String = "1"
+    init() {}
+    enum CodingKeys: String, CodingKey {
+        case backend, endpoint, model, temperature, maxTokens, maxImageDimension, timeout, retries, promptVersion
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        backend = try c.decodeIfPresent(InferenceBackend.self, forKey: .backend) ?? .external
+        endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? endpoint
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? model
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? temperature
+        maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens) ?? maxTokens
+        maxImageDimension = try c.decodeIfPresent(Int.self, forKey: .maxImageDimension) ?? maxImageDimension
+        timeout = try c.decodeIfPresent(Double.self, forKey: .timeout) ?? timeout
+        retries = try c.decodeIfPresent(Int.self, forKey: .retries) ?? retries
+        promptVersion = try c.decodeIfPresent(String.self, forKey: .promptVersion) ?? promptVersion
+    }
 }
 struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()

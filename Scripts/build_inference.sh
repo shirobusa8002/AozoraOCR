@@ -42,7 +42,7 @@ cp "$source_dir/LICENSE" "$output/llama.cpp-LICENSE.txt"
 printf '%s\n' "$revision" > "$output/llama.cpp-revision.txt"
 for executable in llama-server inference-supervisor; do
     # All inference libraries must be statically linked into the executable.
-    if otool -L "$output/$executable" | tail -n +2 | grep -Ev '^[[:space:]]+(/usr/lib/|/System/Library/)' >/dev/null; then
+    if otool -L "$output/$executable" | grep '^[[:space:]]' | grep -Ev '^[[:space:]]+(/usr/lib/|/System/Library/)' >/dev/null; then
         echo "配布できない動的ライブラリ参照: $executable" >&2; exit 1
     fi
 done

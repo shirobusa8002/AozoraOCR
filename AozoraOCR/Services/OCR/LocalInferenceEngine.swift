@@ -1,0 +1,253 @@
+import Darwin
+import Foundation
+
+enum LocalInferenceError: LocalizedError {
+    case models(String), runtimeMissing, startup(String), timedOut
+    var errorDescription: String? {
+        switch self {
+        case .models(let message): message
+        case .runtimeMissing: "同梱推論エンジンが見つかりません。推論ランタイムを含めてアプリをビルドしてください。"
+        case .startup(let message): "内蔵推論を起動できません。モデルの対応・メモリ空き容量を確認してください。\n\(message)"
+        case .timedOut: "モデルの読み込みが300秒以内に完了しませんでした。モデルと空きメモリを確認してください。"
+        }
+    }
+}
+
+enum InferenceEngineState: String, Sendable {
+    case stopped = "停止中", starting = "モデル読み込み中", ready = "使用可能", stopping = "停止処理中", failed = "エラー"
+}
+struct InferenceConnection: Sendable {
+    let endpoint: String
+    let token: String
+    static let modelAlias = "aozora-muse-glimmer"
+}
+
+/// Serializes log writes from both output pipes and retains only the latest 1 MiB.
+private final class InferenceLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tail = Data()
+    private let url: URL?
+    init(url: URL?) { self.url = url }
+    func append(_ data: Data) {
+        guard !data.isEmpty else { return }
+        lock.lock(); defer { lock.unlock() }
+        tail.append(data)
+        if tail.count > 1_048_576 { tail = Data(tail.suffix(1_048_576)) }
+        if let url { try? tail.write(to: url, options: .atomic) }
+    }
+    var detail: String {
+        lock.lock(); defer { lock.unlock() }
+        return String(decoding: tail.suffix(3000), as: UTF8.self)
+    }
+}
+
+private final class InferenceProcess: @unchecked Sendable {
+    let process = Process()
+    let lifetime = Pipe()
+    let output = Pipe()
+    let errors = Pipe()
+    let log: InferenceLog
+    let accessURLs: [URL]
+    init(supervisor: URL, server: URL, arguments: [String], token: String, urls: [URL], logURL: URL?) throws {
+        accessURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
+        log = InferenceLog(url: logURL)
+        process.executableURL = supervisor
+        process.arguments = [server.path] + arguments
+        // Do not inherit LLAMA_ARG_* or library overrides from the launching shell.
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "LLAMA_API_KEY": token]
+        process.standardInput = lifetime
+        process.standardOutput = output
+        process.standardError = errors
+        let logger = log
+        output.fileHandleForReading.readabilityHandler = { handle in logger.append(handle.availableData) }
+        errors.fileHandleForReading.readabilityHandler = { handle in logger.append(handle.availableData) }
+        do { try process.run() }
+        catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            errors.fileHandleForReading.readabilityHandler = nil
+            accessURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+            throw error
+        }
+        // The supervisor must see EOF as soon as the app's write end is closed.
+        try? lifetime.fileHandleForReading.close()
+    }
+    func requestStop() { try? lifetime.fileHandleForWriting.close() }
+    func waitForExit() async {
+        await Task.detached { self.process.waitUntilExit(); self.finish() }.value
+    }
+    private func finish() {
+        output.fileHandleForReading.readabilityHandler = nil
+        errors.fileHandleForReading.readabilityHandler = nil
+        try? output.fileHandleForReading.close()
+        try? errors.fileHandleForReading.close()
+        accessURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+    }
+}
+
+actor LocalInferenceEngine {
+    static let shared = LocalInferenceEngine()
+    private(set) var state: InferenceEngineState = .stopped
+    private var startup: Task<InferenceConnection, Error>?
+    private var runtime: InferenceProcess?
+    private var connection: InferenceConnection?
+    private var configuration: LocalModelConfiguration?
+    private var generation = UUID()
+    private let directory: URL?
+    private let startupTimeout: Duration
+    private let probe: (@Sendable (URLRequest) async throws -> Data)?
+
+    init(runtimeDirectory: URL? = nil, startupTimeout: Duration = .seconds(300), probe: (@Sendable (URLRequest) async throws -> Data)? = nil) {
+        directory = runtimeDirectory ?? Bundle.main.resourceURL?.appendingPathComponent("Inference")
+        self.startupTimeout = startupTimeout
+        self.probe = probe
+    }
+    func currentState() -> InferenceEngineState {
+        if state == .ready, runtime?.process.isRunning != true { state = .failed }
+        return state
+    }
+    func ensureReady(configuration config: LocalModelConfiguration) async throws -> InferenceConnection {
+        try Task.checkCancellation()
+        if configuration == config, runtime?.process.isRunning == true, let connection { return connection }
+        if configuration != nil && configuration != config { await stop() }
+        if let startup { return try await awaitStartup(startup) }
+        if runtime != nil { await stop() }
+        configuration = config
+        let id = UUID(); generation = id; state = .starting
+        let task = Task { try await self.launch(config: config, id: id) }
+        startup = task
+        return try await awaitStartup(task)
+    }
+    private func awaitStartup(_ task: Task<InferenceConnection, Error>) async throws -> InferenceConnection {
+        try await withTaskCancellationHandler {
+            let result = try await task.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: { Task { await self.stop() } }
+    }
+    func stop() async {
+        let id = UUID(); generation = id
+        startup?.cancel(); startup = nil
+        let previous = runtime; runtime = nil; connection = nil; configuration = nil
+        state = .stopping
+        previous?.requestStop()
+        if let previous {
+            // The supervisor escalates SIGTERM to SIGKILL after three seconds.
+            await previous.waitForExit()
+        }
+        if generation == id { state = .stopped }
+    }
+    private func launch(config: LocalModelConfiguration, id: UUID) async throws -> InferenceConnection {
+        do {
+            let urls = try config.resolve()
+            let access = [urls.model, urls.projector].filter { $0.startAccessingSecurityScopedResource() }
+            defer { access.forEach { $0.stopAccessingSecurityScopedResource() } }
+            try LocalModelConfiguration.validateGGUF(urls.model)
+            try LocalModelConfiguration.validateGGUF(urls.projector)
+            guard urls.model != urls.projector else { throw LocalInferenceError.models("モデル本体とプロジェクターには別のファイルを指定してください。") }
+            guard let directory else { throw LocalInferenceError.runtimeMissing }
+            let server = directory.appendingPathComponent("llama-server")
+            let supervisor = directory.appendingPathComponent("inference-supervisor")
+            guard FileManager.default.isExecutableFile(atPath: server.path), FileManager.default.isExecutableFile(atPath: supervisor.path) else { throw LocalInferenceError.runtimeMissing }
+            let logDirectory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/AozoraOCR")
+            if let logDirectory { try FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true) }
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: startupTimeout)
+            for attempt in 0..<3 {
+                try Task.checkCancellation()
+                guard generation == id else { throw CancellationError() }
+                let port = try Self.availablePort()
+                let token = UUID().uuidString + UUID().uuidString
+                let result = InferenceConnection(endpoint: "http://127.0.0.1:\(port)", token: token)
+                var arguments = ["--model", urls.model.path, "--mmproj", urls.projector.path,
+                                 "--host", "127.0.0.1", "--port", String(port), "--alias", InferenceConnection.modelAlias,
+                                 "--ctx-size", "8192", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "128",
+                                 "--jinja", "--reasoning-effort", "low", "--prompt-hints", "off", "--no-webui"]
+                #if arch(arm64)
+                arguments += ["--n-gpu-layers", "99"]
+                #else
+                arguments += ["--n-gpu-layers", "0", "--no-mmproj-offload"]
+                #endif
+                let process = try InferenceProcess(supervisor: supervisor, server: server, arguments: arguments, token: token,
+                                                   urls: [urls.model, urls.projector], logURL: logDirectory?.appendingPathComponent("inference.log"))
+                runtime = process
+                var lastProbeError = ""
+                while clock.now < deadline {
+                    try Task.checkCancellation()
+                    guard generation == id else { throw CancellationError() }
+                    guard process.process.isRunning else { break }
+                    do {
+                        var request = URLRequest(url: URL(string: result.endpoint + "/health")!)
+                        request.timeoutInterval = 2
+                        _ = try await probeRequest(request)
+                        var settings = OCRSettings(); settings.endpoint = result.endpoint; settings.model = InferenceConnection.modelAlias
+                        let client = OCRClient(transport: probe, bearerToken: token)
+                        guard try await client.checkConnection(settings: settings).contains(InferenceConnection.modelAlias) else { throw OCRClientError.modelMissing }
+                        try Task.checkCancellation()
+                        guard generation == id, process.process.isRunning else { throw CancellationError() }
+                        connection = result; startup = nil; state = .ready
+                        return result
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { lastProbeError = error.localizedDescription }
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+                let detail = process.log.detail
+                process.requestStop()
+                await process.waitForExit()
+                if generation == id { runtime = nil }
+                if clock.now >= deadline { throw LocalInferenceError.timedOut }
+                let portConflict = detail.localizedCaseInsensitiveContains("address already in use") || detail.localizedCaseInsensitiveContains("failed to bind")
+                if !portConflict || attempt == 2 { throw LocalInferenceError.startup(detail.isEmpty ? lastProbeError : detail) }
+            }
+            throw LocalInferenceError.startup("空きポートを確保できませんでした。")
+        } catch {
+            if generation == id {
+                let previous = runtime; runtime = nil; connection = nil; startup = nil
+                previous?.requestStop()
+                if let previous {
+                    await previous.waitForExit()
+                }
+                state = error is CancellationError ? .stopped : .failed
+            }
+            throw error
+        }
+    }
+    private func probeRequest(_ request: URLRequest) async throws -> Data {
+        if let probe { return try await probe(request) }
+        let (data, response) = try await OCRClient.defaultSession.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OCRClientError.server("読み込み中") }
+        return data
+    }
+    private static func availablePort() throws -> UInt16 {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw LocalInferenceError.startup("ソケットを作成できません。") }
+        defer { close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
+        }
+        guard bound == 0, named == 0 else { throw LocalInferenceError.startup("空きポートを取得できません。") }
+        return UInt16(bigEndian: address.sin_port)
+    }
+}
+
+struct OCRService: Sendable {
+    var engine: LocalInferenceEngine = .shared
+    func recognize(page: OCRPage, settings: OCRSettings) async throws -> OCRResponse {
+        if settings.backend == .external { return try await OCRClient().recognize(page: page, settings: settings) }
+        do {
+            let connection = try await engine.ensureReady(configuration: LocalModelConfiguration.load())
+            var local = settings; local.endpoint = connection.endpoint; local.model = InferenceConnection.modelAlias
+            return try await OCRClient(bearerToken: connection.token).recognize(page: page, settings: local)
+        } catch {
+            if Task.isCancelled { await engine.stop(); throw CancellationError() }
+            throw error
+        }
+    }
+}
