@@ -33,15 +33,11 @@ final class RuntimeUpdateViewModel: ObservableObject {
         let generation = inspectionGeneration
         defer { isInspectingValidation = false }
         do {
-            guard let runtime = chosenRuntime, let manifest = runtime.manifest else { throw LocalInferenceError.startup("検証状態の照合にはマニフェストが必要です。") }
-            let context = try await Task.detached {
-                let urls = try config.resolve()
-                try manifest.verifyFiles(in: runtime.directory)
-                return try RuntimeValidationContext.make(manifest: manifest, model: urls.model, projector: urls.projector, settings: settings, fixturesFingerprint: RuntimeRegressionCorpus.load().fingerprint)
-            }.value
+            guard let runtime = chosenRuntime, runtime.manifest != nil else { throw LocalInferenceError.startup("検証状態の照合にはマニフェストが必要です。") }
+            let (status, environment) = try await manager.inspection(runtime: runtime, config: config, settings: settings)
             guard generation == inspectionGeneration else { return }
-            validationStatus = RuntimeValidationStore().status(for: manifest.id, context: context)
-            validationDetails = "\(context.environment.chip) / \(context.environment.architecture) / \(context.environment.osVersion)"
+            validationStatus = status
+            validationDetails = "\(environment.chip) / \(environment.architecture) / \(environment.osVersion)"
         } catch {
             guard generation == inspectionGeneration else { return }
             validationStatus = .unverified; validationDetails = error.localizedDescription
@@ -70,7 +66,8 @@ final class RuntimeUpdateViewModel: ObservableObject {
         guard !project.isBusy, !isInspectingValidation else { return }
         project.isManagingRuntime = true; operationMessage = nil
         project.runtimeOperationTask = Task {
-            defer { project.isManagingRuntime = false; project.runtimeOperationTask = nil }
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "推論ランタイムの検証・切り替え")
+            defer { ProcessInfo.processInfo.endActivity(activity); project.isManagingRuntime = false; project.runtimeOperationTask = nil }
             do { try await operation() }
             catch { operationMessage = Task.isCancelled ? "処理をキャンセルしました。" : error.localizedDescription }
             await refreshInventory()
@@ -90,6 +87,7 @@ final class RuntimeUpdateViewModel: ObservableObject {
     func validate(project: ProjectViewModel) {
         let id = chosenRuntimeID
         let config = project.localModels; let settings = project.project.settings
+        config.save()
         perform(project: project) {
             let monitor = Task {
                 while !Task.isCancelled {
@@ -109,6 +107,7 @@ final class RuntimeUpdateViewModel: ObservableObject {
     func activate(project: ProjectViewModel, rollback: Bool = false, bundled: Bool = false) {
         let selected = chosenRuntimeID
         let config = project.localModels; let settings = project.project.settings
+        config.save()
         perform(project: project) {
             let id = bundled ? "__bundled__" : (rollback ? try await self.manager.selection().previousID : selected)
             guard let id else { throw LocalInferenceError.startup("以前の使用版の記録がありません。") }

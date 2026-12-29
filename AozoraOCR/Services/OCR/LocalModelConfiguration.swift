@@ -21,7 +21,7 @@ struct LocalModelConfiguration: Codable, Equatable, Sendable {
         return config
     }
     func save(defaults: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
+        if let data = try? JSONEncoder().encode(self), defaults.data(forKey: Self.defaultsKey) != data { defaults.set(data, forKey: Self.defaultsKey) }
     }
     mutating func select(_ url: URL, projector: Bool) {
         let bookmark = try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)

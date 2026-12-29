@@ -43,3 +43,23 @@ struct RuntimeCatalogTests {
         await #expect(throws: LocalInferenceError.self) { try await catalog.register(source: source) }
     }
 }
+
+private actor InterruptedRegistration {
+    var calls = 0
+    func inspect() throws {
+        calls += 1
+        if calls == 2 { throw CancellationError() }
+    }
+}
+extension RuntimeCatalogTests {
+    @Test func interruptedRegistrationRemovesStagingAndKeepsSelection() async throws {
+        let (source, _) = try makeRuntimeFixture()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: root) }
+        let interruption = InterruptedRegistration()
+        let catalog = RuntimeCatalog(directory: root.appendingPathComponent("Runtimes"), bundledDirectory: source, inspect: { _, _ in try await interruption.inspect() })
+        await #expect(throws: CancellationError.self) { try await catalog.register(source: source) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: catalog.directory.path).isEmpty)
+        #expect(try catalog.selection().currentID == nil)
+    }
+}

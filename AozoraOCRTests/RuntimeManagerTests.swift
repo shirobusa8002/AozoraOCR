@@ -53,6 +53,9 @@ struct RuntimeManagerTests {
             var changed = OCRSettings(); changed.maxTokens = 1024
             await #expect(throws: LocalInferenceError.self) { try await manager.select(id: manifest.id, config: config, settings: changed) }
             #expect(try catalog.selection().currentID == nil)
+            try (Data("GGUF".utf8) + Data(repeating: 1, count: 28)).write(to: urls.model)
+            await #expect(throws: LocalInferenceError.self) { try await manager.select(id: manifest.id, config: config, settings: OCRSettings()) }
+            #expect(try catalog.selection().currentID == nil)
         } catch { await engine.stop(); throw error }
         await engine.stop()
     }

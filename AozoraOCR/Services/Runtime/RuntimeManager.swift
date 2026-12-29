@@ -2,7 +2,16 @@ import Darwin
 import Foundation
 
 actor RuntimeManager {
-    static let shared = RuntimeManager()
+    static let shared: RuntimeManager = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-runtime-isolated") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("AozoraOCR-UI-\(getpid())")
+            return RuntimeManager(catalog: RuntimeCatalog(directory: root.appendingPathComponent("Runtimes")),
+                                  records: RuntimeValidationStore(directory: root.appendingPathComponent("Records")))
+        }
+        #endif
+        return RuntimeManager()
+    }()
     private let catalog: RuntimeCatalog
     private let records: RuntimeValidationStore
     private let engine: LocalInferenceEngine
@@ -44,6 +53,10 @@ actor RuntimeManager {
         }.value
         contexts = [key: context]
         return context
+    }
+    func inspection(runtime: RuntimeDescriptor, config: LocalModelConfiguration, settings: OCRSettings) async throws -> (RuntimeValidationStatus, RuntimeEnvironment) {
+        let context = try await context(for: runtime, config: config, settings: settings)
+        return (records.status(for: runtime.manifest!.id, context: context), context.environment)
     }
     private func prepare(_ descriptor: RuntimeDescriptor, config: LocalModelConfiguration, settings: OCRSettings) async throws {
         if let manifest = descriptor.manifest { try manifest.verifyFiles(in: descriptor.directory) }

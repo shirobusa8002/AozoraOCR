@@ -279,7 +279,9 @@ struct OCRService: Sendable {
     func recognize(page: OCRPage, settings: OCRSettings) async throws -> OCRResponse {
         if settings.backend == .external { return try await OCRClient().recognize(page: page, settings: settings) }
         guard let engine else {
-            return try await RuntimeManager.shared.recognize(page: page, settings: settings, config: LocalModelConfiguration.load())
+            let config = LocalModelConfiguration.load()
+            if !config.modelPath.isEmpty, !config.projectorPath.isEmpty { config.save() }
+            return try await RuntimeManager.shared.recognize(page: page, settings: settings, config: config)
         }
         do {
             let connection = try await engine.ensureReady(configuration: LocalModelConfiguration.load())

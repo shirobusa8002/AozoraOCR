@@ -5,6 +5,7 @@ final class AozoraOCRUITests: XCTestCase {
     private func text(_ element: XCUIElement) -> String { (element.value as? String) ?? element.label }
     func testWindowShowsCoreActions() {
         let app = XCUIApplication()
+        app.launchArguments.append("-ui-testing-runtime-isolated")
         app.launch()
         XCTAssertTrue(app.buttons["画像を追加"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["OCR開始"].exists)
@@ -16,6 +17,7 @@ final class AozoraOCRUITests: XCTestCase {
     }
     func testInferenceSettingsSwitchWithoutLoadingModel() {
         let app = XCUIApplication()
+        app.launchArguments.append("-ui-testing-runtime-isolated")
         app.launch()
         XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 10))
         app.buttons["設定"].click()
@@ -35,6 +37,7 @@ final class AozoraOCRUITests: XCTestCase {
     }
     func testRuntimeUpdateAndRecoveryControlsAreAvailableOffline() {
         let app = XCUIApplication()
+        app.launchArguments.append("-ui-testing-runtime-isolated")
         app.launch()
         XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 10))
         app.buttons["設定"].click()
@@ -50,6 +53,7 @@ final class AozoraOCRUITests: XCTestCase {
     func testReviewNavigationShortcutsMenuAndReasons() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-review-fixture"]
+        app.launchArguments.append("-ui-testing-runtime-isolated")
         app.launch()
         let selected = app.staticTexts["selected.page.name"]
         XCTAssertTrue(selected.waitForExistence(timeout: 10))
@@ -83,6 +87,7 @@ final class AozoraOCRUITests: XCTestCase {
     func testConfirmInReviewFilterMovesToNextTarget() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-review-fixture"]
+        app.launchArguments.append("-ui-testing-runtime-isolated")
         app.launch()
         let selected = app.staticTexts["selected.page.name"]
         XCTAssertTrue(selected.waitForExistence(timeout: 10))
