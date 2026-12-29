@@ -11,9 +11,26 @@ struct RuntimeUpdateView: View {
                     .disabled(model.isChecking).accessibilityIdentifier("runtime.check")
                 if model.isChecking { ProgressView().controlSize(.small) }
             }
+            if let runtime = model.currentRuntime {
+                Text("使用中: \(runtime.displayVersion)（\(runtime.origin.rawValue)）").accessibilityIdentifier("runtime.current")
+                Text("コミット: \(runtime.commit)").font(.caption).textSelection(.enabled)
+                if let manifest = runtime.manifest {
+                    Text("対象: \(manifest.architectures.joined(separator: ", ")) / macOS \(manifest.minimumMacOS)以降").font(.caption)
+                    Text("ビルド: \(manifest.builtAt) / macOS \(manifest.buildOS)").font(.caption)
+                } else { Text("旧形式のリビジョン情報です。ビルド詳細は記録されていません。").font(.caption) }
+            } else { Text("使用中のランタイム情報を読み取れません。").foregroundStyle(.red) }
             if let latest = model.cache.release {
                 Text("GitHubの正式最新版: \(latest.tag_name)")
-                Text(model.confirmedThisSession ? latest.comparison(to: "b13743").rawValue : "前回成功時の情報です。最新版は再確認してください。")
+                Text(model.confirmedThisSession ? latest.comparison(to: model.currentRuntime?.tag).rawValue : "前回成功時の情報です。最新版は再確認してください。")
+                Text("公開: \(latest.published_at.formatted())").font(.caption)
+                DisclosureGroup("最新版の変更履歴") {
+                    ScrollView {
+                        Text(verbatim: latest.body?.isEmpty == false ? latest.body! : "変更履歴はありません。")
+                            .font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 120)
+                    Text("表示は最新1件の変更履歴です。間のリリースは一覧で確認してください。").font(.caption)
+                    HStack { Link("公式リリース", destination: latest.html_url); Link("リリース一覧", destination: GitHubReleaseService.releasesURL) }
+                }
             } else { Text("最新版は未確認です。") }
             if let date = model.cache.checkedAt { Text("確認成功: \(date.formatted())").font(.caption) }
             if let error = model.checkError { Text(error).foregroundStyle(.red).textSelection(.enabled).accessibilityIdentifier("runtime.check.error") }

@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading) {
+            ScrollView {
             Form {
                 TextField("書名", text: $model.project.title)
                 TextField("著者", text: $model.project.author)
@@ -41,6 +42,7 @@ struct SettingsView: View {
                 TextField("再試行回数", value: $model.project.settings.retries, format: .number)
                 Button("画像フォルダを再指定…") { model.relinkFolder() }
             }.disabled(model.isBusy)
+            }.frame(maxHeight: 620)
             HStack {
                 if model.isLoadingModel { ProgressView().controlSize(.small); Button("読み込みをキャンセル") { model.cancel() } }
                 Spacer(); Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction) }

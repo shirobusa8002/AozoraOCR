@@ -7,6 +7,7 @@ final class RuntimeUpdateViewModel: ObservableObject {
     @Published private(set) var isChecking = false
     @Published private(set) var checkError: String?
     @Published private(set) var confirmedThisSession = false
+    @Published private(set) var currentRuntime = try? RuntimeDescriptor.load()
     private let service: GitHubReleaseService
     init(service: GitHubReleaseService = GitHubReleaseService()) { self.service = service }
     func restoreCache() async { if !isChecking { cache = await service.cached() } }
