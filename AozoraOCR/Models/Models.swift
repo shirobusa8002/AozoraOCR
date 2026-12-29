@@ -3,7 +3,7 @@ import CoreGraphics
 
 enum PageSide: String, Codable, Sendable { case single, right, left }
 enum PageStatus: String, Codable, Sendable { case pending, processing, completed, failed, excluded }
-enum PageType: String, Codable, Sendable { case body, chapter, illustration, blank, unknown }
+enum PageType: String, Codable, Sendable { case body, chapter, illustration, blank, cover, frontispiece, unknown }
 enum BlockType: String, Codable, Sendable { case paragraph, dialogue, heading, subheading }
 
 struct TextBlock: Codable, Identifiable, Equatable, Sendable {
@@ -62,6 +62,9 @@ struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     var restoredTexts: [String] = []
     var heldTexts: [String] = []
     var excludedTexts: [String] = []
+    /// Visual candidate and manual selection do not replace OCR content or exclude a page.
+    var suggestedPageType: PageType? = nil
+    var pageTypeOverride: PageType? = nil
 }
 struct BookProject: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
@@ -75,4 +78,5 @@ struct LayoutRegion: Codable, Equatable, Sendable {
     var rect: CGRect
     var kind: String
     var needsReview: Bool = false
+    var text: String? = nil
 }
