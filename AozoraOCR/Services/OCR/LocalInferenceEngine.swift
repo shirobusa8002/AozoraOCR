@@ -59,8 +59,12 @@ private final class InferenceProcess: @unchecked Sendable {
         process.standardOutput = output
         process.standardError = errors
         let logger = log
-        output.fileHandleForReading.readabilityHandler = { handle in logger.append(handle.availableData) }
-        errors.fileHandleForReading.readabilityHandler = { handle in logger.append(handle.availableData) }
+        for pipe in [output, errors] {
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                if let data = try? handle.read(upToCount: 65_536), !data.isEmpty { logger.append(data) }
+                else { handle.readabilityHandler = nil }
+            }
+        }
         do { try process.run() }
         catch {
             output.fileHandleForReading.readabilityHandler = nil
@@ -148,7 +152,7 @@ actor LocalInferenceEngine {
             let server = directory.appendingPathComponent("llama-server")
             let supervisor = directory.appendingPathComponent("inference-supervisor")
             guard FileManager.default.isExecutableFile(atPath: server.path), FileManager.default.isExecutableFile(atPath: supervisor.path) else { throw LocalInferenceError.runtimeMissing }
-            let logDirectory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/AozoraOCR")
+            let logDirectory = probe == nil ? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/AozoraOCR") : nil
             if let logDirectory { try FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true) }
             let clock = ContinuousClock()
             let deadline = clock.now.advanced(by: startupTimeout)
