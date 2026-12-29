@@ -23,6 +23,7 @@ for architecture in $architectures; do
     [[ "$architecture" != arm64 ]] || metal=ON
     "$cmake_bin" -S "$source_dir" -B "$build" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_OSX_ARCHITECTURES="$architecture" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+        -DLLAMA_BUILD_NUMBER=13743 -DLLAMA_BUILD_COMMIT="$revision" \
         -DBUILD_SHARED_LIBS=OFF -DGGML_BACKEND_DL=OFF -DGGML_NATIVE=OFF \
         -DGGML_METAL="$metal" -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_BLAS=OFF \
         -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF \
