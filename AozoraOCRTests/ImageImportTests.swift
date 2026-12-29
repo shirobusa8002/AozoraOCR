@@ -51,4 +51,19 @@ struct ImageImportTests {
         #expect(CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 80] as CFDictionary) != nil)
     }
 
+    @Test func preparedCGImageUsesSameCroppingRotationAndJPEGEncoding() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeImage(url, wide: true)
+        let processor = ImageProcessor()
+        var page = OCRPage(sourceURL: url, order: 0)
+        var settings = OCRSettings(); settings.maxImageDimension = 300
+        for (crop, rotation, skew) in [(CGRect(x: 0, y: 0, width: 1, height: 1), 0, 0.0), (CGRect(x: 0.5, y: 0, width: 0.5, height: 1), 90, 0.0), (CGRect(x: 0, y: 0.1, width: 0.8, height: 0.8), 0, 1.5)] {
+            page.crop = crop; page.rotation = rotation; page.deskewAngle = skew
+            let prepared = try processor.prepareCGImage(page: page, settings: settings)
+            let expected = try #require(NSBitmapImageRep(cgImage: prepared).representation(using: .jpeg, properties: [.compressionFactor: 0.9]))
+            #expect(try processor.prepareImage(page: page, settings: settings) == expected)
+        }
+    }
+
 }
