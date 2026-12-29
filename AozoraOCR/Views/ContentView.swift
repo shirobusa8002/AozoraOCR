@@ -82,7 +82,7 @@ struct ContentView: View {
             }
             HStack {
                 Button("↑") { model.moveSelected(-1) }.disabled(model.selectedIndex == nil).help("選択ページを上へ移動"); Button("↓") { model.moveSelected(1) }.disabled(model.selectedIndex == nil).help("選択ページを下へ移動")
-                Button(model.selectedIndex.map { model.project.pages[$0].status == .excluded } == true ? "除外を解除" : "出力から除外") { model.toggleSelectedExclusion() }.disabled(model.selectedIndex == nil).help("ページをOCRと書き出しから除外、または再包含")
+                Button(model.selectedIndex.map { model.project.pages[$0].status == .excluded } == true ? "除外を解除" : "OCR・出力から除外") { model.toggleSelectedExclusion() }.disabled(model.selectedIndex == nil).help("ページをOCRと書き出しから除外、または再包含")
                 Menu("再処理") { Button("選択ページ") { model.retrySelected() }; Button("エラーのみ") { model.retryErrors() } }
             }.disabled(model.isBusy)
         }.padding(8)
