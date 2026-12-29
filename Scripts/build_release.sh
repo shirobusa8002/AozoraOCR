@@ -23,10 +23,10 @@ cleanup() {
     set +e
     if [[ "$committed" -ne 1 ]]; then
         # Keep the staging directory, including backups, if any restoration fails.
-        if [[ "$new_dmg" -eq 1 ]]; then mv "$dmg_target" "$stage_dir/rejected.dmg" || failed=1; fi
-        if [[ "$new_app" -eq 1 ]]; then mv "$app_target" "$stage_dir/rejected.app" || failed=1; fi
-        if [[ "$old_dmg" -eq 1 ]]; then mv "$stage_dir/previous.dmg" "$dmg_target" || failed=1; fi
-        if [[ "$old_app" -eq 1 ]]; then mv "$stage_dir/previous.app" "$app_target" || failed=1; fi
+        if [[ "$new_dmg" -eq 1 && ( -e "$dmg_target" || -L "$dmg_target" ) ]]; then mv "$dmg_target" "$stage_dir/rejected.dmg" || failed=1; fi
+        if [[ "$new_app" -eq 1 && ( -e "$app_target" || -L "$app_target" ) ]]; then mv "$app_target" "$stage_dir/rejected.app" || failed=1; fi
+        if [[ "$old_dmg" -eq 1 && ( -e "$stage_dir/previous.dmg" || -L "$stage_dir/previous.dmg" ) ]]; then mv "$stage_dir/previous.dmg" "$dmg_target" || failed=1; fi
+        if [[ "$old_app" -eq 1 && ( -e "$stage_dir/previous.app" || -L "$stage_dir/previous.app" ) ]]; then mv "$stage_dir/previous.app" "$app_target" || failed=1; fi
     fi
     if [[ "$failed" -eq 0 ]]; then
         rm -rf -- "$stage_dir"
@@ -50,6 +50,10 @@ built_app="$stage_dir/DerivedData/Build/Products/Release/AozoraOCR.app"
 plist="$built_app/Contents/Info.plist"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
 [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { printf '不正なバージョン: %s\n' "$version" >&2; exit 1; }
+build_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$plist")"
+[[ -n "$build_version" && "$icon_name" == "AppIcon" ]] || { printf '%s\n' 'ビルド番号またはアイコン設定が不正です。' >&2; exit 1; }
+[[ -f "$built_app/Contents/Resources/AppIcon.icns" && -s "$built_app/Contents/Resources/AppIcon.icns" ]] || { printf '%s\n' 'AppIcon.icns が見つからないか空です。' >&2; exit 1; }
 executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
 [[ "$executable" == "AozoraOCR" ]] || { printf '%s\n' '実行ファイル名が予期した値ではありません。' >&2; exit 1; }
 archs="$(/usr/bin/lipo -archs "$built_app/Contents/MacOS/$executable")"
@@ -70,9 +74,13 @@ image="$stage_dir/candidate.dmg"
 
 # Nothing is published until the app signature, architectures, and image pass.
 dmg_target="$repo_dir/dist/AozoraOCR-$version.dmg"
-if [[ -e "$app_target" || -L "$app_target" ]]; then mv "$app_target" "$stage_dir/previous.app"; old_app=1; fi
-if [[ -e "$dmg_target" || -L "$dmg_target" ]]; then mv "$dmg_target" "$stage_dir/previous.dmg"; old_dmg=1; fi
-mv "$built_app" "$app_target"; new_app=1
-mv "$image" "$dmg_target"; new_dmg=1
+# Ignore interruption only during the short pair of artifact replacements.
+trap '' INT TERM
+if [[ -e "$app_target" || -L "$app_target" ]]; then old_app=1; mv "$app_target" "$stage_dir/previous.app"; fi
+if [[ -e "$dmg_target" || -L "$dmg_target" ]]; then old_dmg=1; mv "$dmg_target" "$stage_dir/previous.dmg"; fi
+new_app=1; mv "$built_app" "$app_target"
+new_dmg=1; mv "$image" "$dmg_target"
 committed=1
+trap 'exit 130' INT
+trap 'exit 143' TERM
 printf '\n完了: %s\n完了: %s\n' "$app_target" "$dmg_target"
