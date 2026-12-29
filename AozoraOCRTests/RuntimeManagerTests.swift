@@ -75,3 +75,28 @@ struct RuntimeManagerTests {
         await engine.stop()
     }
 }
+
+extension RuntimeManagerTests {
+    @Test func switchingIsRejectedWhileModelLoading() async throws {
+        let (source, _, config) = try makeRunnableRuntime()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: root) }
+        let catalog = RuntimeCatalog(directory: root.appendingPathComponent("Runtimes"), bundledDirectory: source, inspect: { _, _ in })
+        let engine = LocalInferenceEngine(runtimeDirectory: source, probe: { request in
+            try await Task.sleep(for: .milliseconds(500)); return successfulProbe(request)
+        })
+        let manager = RuntimeManager(catalog: catalog, engine: engine)
+        let loading = Task { try await manager.load(config: config, settings: OCRSettings()) }
+        try await Task.sleep(for: .milliseconds(50))
+        do {
+            try await manager.select(id: "__bundled__", config: config, settings: OCRSettings())
+            Issue.record("Switching must wait for model loading")
+        } catch { #expect(error.localizedDescription.contains("終了を待ってください")) }
+        #expect(try catalog.selection().currentID == nil)
+        loading.cancel()
+        do { try await loading.value; Issue.record("Expected cancelled model loading") }
+        catch is CancellationError { }
+        catch { Issue.record("Unexpected error: \(error)") }
+        await engine.stop()
+    }
+}
