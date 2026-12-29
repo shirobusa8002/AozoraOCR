@@ -108,8 +108,8 @@ struct ContentView: View {
     private func status(_ page: OCRPage) -> String {
         switch page.status {
         case .excluded: return "除外"
-        case .pending: return "未処理"
-        case .processing: return "処理中"
+        case .pending: return page.isReviewTarget ? "未処理・要確認" : "未処理"
+        case .processing: return page.isReviewTarget ? "処理中・要確認" : "処理中"
         case .failed: return page.isReviewTarget ? "エラー・要確認" : "エラー"
         case .completed:
             if page.isReviewTarget { return "⚠ 要確認" }

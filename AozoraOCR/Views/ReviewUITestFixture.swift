@@ -12,7 +12,7 @@ enum ReviewUITestFixture {
             return page
         }
         pages[1].needsReview = true; pages[1].reviewReasons = ["paragraph", "boundary"]
-        pages[22].needsReview = true; pages[22].reviewReasons = ["furniture", "response"]
+        pages[22].needsReview = true; pages[22].reviewReasons = ["furniture", "model"]
         model.project = BookProject(pages: pages)
         model.selectedID = pages[1].id
     }
