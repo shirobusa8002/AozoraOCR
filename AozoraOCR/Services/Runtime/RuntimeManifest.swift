@@ -25,8 +25,10 @@ struct RuntimeManifest: Codable, Equatable, Sendable {
     }
     func validate() throws {
         func hex(_ value: String, count: Int) -> Bool { value.count == count && value.allSatisfy { $0.isASCII && $0.isHexDigit } }
-        guard schemaVersion == 1, !id.isEmpty, id.count < 100, id != ".", id != "..",
+        guard schemaVersion == 1, !id.isEmpty, id.count < 100, id != ".", id != "..", id != "__bundled__",
               id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }),
+              (2...3).contains(minimumMacOS.split(separator: ".", omittingEmptySubsequences: false).count),
+              minimumMacOS.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ Int($0).map { $0 >= 0 } == true }),
               !tag.isEmpty, hex(commit, count: 40), hex(sourceSHA256, count: 64),
               sourceURL.absoluteString == "https://github.com/ggml-org/llama.cpp/archive/\(commit).tar.gz",
               !architectures.isEmpty, Set(architectures).isSubset(of: ["arm64", "x86_64"]),
