@@ -15,7 +15,7 @@ struct RuntimeCatalog: Sendable {
     let inspect: @Sendable (URL, RuntimeManifest) async throws -> Void
     init(directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AozoraOCR/Runtimes"),
          bundledDirectory: URL = RuntimeDescriptor.bundledDirectory,
-         inspect: @escaping @Sendable (URL, RuntimeManifest) async throws -> Void = RuntimeCatalog.inspectPackage) {
+         inspect: @escaping @Sendable (URL, RuntimeManifest) async throws -> Void = { try await RuntimeCatalog.inspectPackage(directory: $0, manifest: $1) }) {
         self.directory = directory; self.bundledDirectory = bundledDirectory; self.inspect = inspect
     }
     var selectionURL: URL { directory.deletingLastPathComponent().appendingPathComponent("runtime-selection.json") }

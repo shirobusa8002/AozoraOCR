@@ -4,7 +4,7 @@ macOS 15以降で、Muse Glimmerを使って縦書きJPEG・PNGをOCRし、青�
 
 ## ビルド
 
-Xcode、XcodeGen、CMake 3.14以降を用意し、リポジトリで次を実行してください。初回ビルドでは固定したllama.cppソースを取得するためネット接続が必要です。モデルのダウンロードは行いません。
+Xcode、XcodeGen、CMake 3.14以降、Python 3を用意し、リポジトリで次を実行してください。初回ビルドでは固定したllama.cppソースを取得するためネット接続が必要です。モデルのダウンロードは行いません。
 
 ```sh
 xcodegen generate
@@ -25,7 +25,7 @@ python3 Scripts/test_inference_supervisor.py
 
 ## 配布用アプリの作成
 
-Xcode、XcodeGen、CMakeとmacOS標準の開発ツールを用意し、リポジトリのルートで次を実行します。
+Xcode、XcodeGen、CMake、Python 3とmacOS標準の開発ツールを用意し、リポジトリのルートで次を実行します。
 
 ```sh
 Scripts/build_release.sh
@@ -34,7 +34,7 @@ Scripts/build_release.sh
 macOS 15以降に対応するApple Silicon・Intel両対応のRelease版をビルドし、ローカルMac向けのアドホック署名を付けます。署名、アーキテクチャ、ディスクイメージを検証した後、次の2ファイルを生成します。
 
 - `dist/AozoraOCR.app` — 直接起動するアプリ。
-- `dist/AozoraOCR-1.0.0.dmg` — アプリ、`/Applications`へのリンク、日本語の「はじめに.txt」を含む読み取り専用イメージ。
+- `dist/AozoraOCR-1.1.0.dmg` — アプリ、`/Applications`へのリンク、日本語の「はじめに.txt」を含む読み取り専用イメージ。
 
 DMG内のアプリを「Applications」へドラッグしてインストールできます。自分のユーザフォルダ内の「アプリケーション」に配置することもできます。リリースはDeveloper ID署名・Apple公証を受けていないため、macOSのセキュリティ機能が起動を拒否する場合があります。セキュリティ設定を無効にせず、入手元と署名を確認してください。組織管理のMacでは管理者に確認してください。
 
@@ -72,6 +72,47 @@ LM Studioでダウンロード済みの次の2ファイルを、そのまま読�
 
 外部接続を使う場合は、LM StudioなどでVision対応モデルをロードし、設定で「外部サーバー」を選んで接続確認します。既定の接続先は`http://127.0.0.1:1234`、モデルIDは`huihui-muse-glimmer-1.5-30b-abliterated`です。
 
+## ランタイム版の確認・検証・切り替え
+
+設定画面の「最新版を確認」は、[GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)からllama.cppの最新の正式リリース情報を手動で取得します。プレリリースとドラフトは対象外です。ETagによる再確認、確認成功日時の保存、通信失敗時の過去情報の表示、利用制限中の再要求抑止に対応しています。画像やモデルをGitHubへ送信する処理はありません。
+
+使用中の版はアプリのバージョンと別に表示し、タグ・コミット・ビルド情報・同梱／追加の別を確認できます。変更履歴はプレーンテキストで表示します。GitHubで公開されていることと、AozoraOCRで検証に合格したことは別の状態です。古いリビジョンファイルしかない場合もコミットを表示し、新旧を比較できないタグの組み合わせは「判定できません」と表示します。
+
+追加ランタイムの利用手順は次のとおりです。
+
+1. AozoraOCR用に作成したランタイムZIPを展開し、「追加ランタイムを登録…」で`runtime-manifest.json`を含むフォルダを選びます。登録時にチェックサム、Mach-O実行形式、対応アーキテクチャ、システム外ライブラリへの依存、署名を検査します。登録しただけでは使用版を変更しません。
+2. 「検証・切り替え対象」で候補を選び、「回帰テストを実行」します。モデル・設定は現在のものを使い、基準版と候補版を順番に起動して、正解文付きの同一原稿をそれぞれ3回処理します。保存・再読込・両形式への書き出し・キャンセル・タイムアウト・予期しない終了・再ロードも検証します。
+3. 同じモデル本体・mmproj・設定・原稿セット・OS・CPU・メモリ・アプリ版・検証手順版での合格が確認できる候補だけ、「この版を使用」で有効にできます。以前の記録がある場合は「検証状態を照合」で現在の条件と照合します。検証途中の中断や条件の不一致は合格扱いにしません。
+4. 「以前の版に戻す」「同梱版へ復旧」で復帰できます。切り替え先の準備完了を確認してから使用版設定を保存し、起動失敗時は以前の設定を保持します。OCR結果や校正内容は切り替えの対象に含めません。
+
+追加版は`~/Library/Application Support/AozoraOCR/Runtimes/`、使用版設定は同ディレクトリの親の`runtime-selection.json`、検証記録とレポートは`~/Library/Application Support/AozoraOCR/RuntimeValidation/`に保存します。検証用の実行ファイルと原稿を開始時に固定し、原稿・応答・JSONとMarkdownのレポートを保存します。試験用に複製した実行ファイルは終了時に削除します。元のモデルは直接参照し、通常の書籍プロジェクトには検証結果を書き込みません。
+
+検証手順版2の原稿は、既知の全角空白2文字までの欠落とページ番号の未検出を許容します。誤った番号、本文・ルビ・ブロック種別・柱等の基準違反は不合格です。番号の未検出も記録し、3回分の本文誤り数・ルビ一致数・番号取得率が基準版より悪化した場合は候補を不合格にします。速度とメモリは参考値として記録し、精度退行を速度向上で相殺しません。
+
+2026-12-30の実モデル試験では、同梱b13743は3回のOCRと各種の中断・再ロード試験に合格しました。同日に正式最新版として取得した`v1.2.0`（`7b923e60af99239b876f33c192b736623ab573cf`）は対象の`muse-glimmer-1.5`プロジェクターを読み込めず、不合格として記録しました。公開された版でも対象モデルへの対応を確認する必要があることを、この試験で確認しています。
+
+開発者が候補パッケージを作る場合は、公式コミット・タグ・ソースアーカイブのSHA-256を確認して変数へ設定し、同梱版とは別の出力先を指定します。
+
+```sh
+INFERENCE_REVISION="$candidate_commit" INFERENCE_TAG="$candidate_tag" \
+  INFERENCE_SOURCE_SHA256="$candidate_sha256" \
+  Scripts/build_inference.sh "$candidate_directory"
+python3 Scripts/package_runtime.py "$candidate_directory" .build/runtime-packages/candidate.zip
+```
+
+通常はApple SiliconとIntelのUniversal版を作成します。マニフェストには署名後のファイル識別情報と対応オプションを記録し、同じコミットでも異なるビルドを区別します。配布先でのCMake・ソースビルドは不要です。
+
+CLIでの回帰試験は次で再現できます。結果は開発用の別領域に保存し、アプリ版・手順版などの条件が異なる記録はアプリの使用版選択に流用しません。
+
+```sh
+swiftc -O -parse-as-library AozoraOCR/Models/*.swift \
+  AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift \
+  AozoraOCR/Services/Runtime/*.swift AozoraOCR/Services/Export/*.swift \
+  AozoraOCR/Persistence/ProjectStore.swift Scripts/verify_runtime.swift \
+  -lsqlite3 -o /tmp/aozora-verify-runtime
+/tmp/aozora-verify-runtime .build/inference/runtime "$candidate_directory"
+```
+
 ## 内蔵推論の検証
 
 Apple M5・メモリ24GBで、上記2ファイルと合成縦書き原稿を使い、画像長辺2560pxで測定しました。1回の測定で、モデル読み込み13.21秒、OCR43.90秒、推論サーバーのサンプリングRSS最大15,571,763,200 B、検証CLIのサンプリングRSS最大14,548,992 Bでした。アプリ全体の最大メモリを示す値ではありません。
@@ -90,7 +131,7 @@ LM Studioを終了した状態で同じ合成原稿を3回連続処理し、各4
 Scripts/build_inference.sh
 swift Scripts/generate_fixture.swift /tmp/aozora-fixture.jpg
 swiftc -O -parse-as-library AozoraOCR/Models/*.swift \
-  AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift \
+  AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift AozoraOCR/Services/Runtime/*.swift \
   AozoraOCR/Services/Export/*.swift AozoraOCR/Persistence/ProjectStore.swift \
   Scripts/verify_ocr.swift -lsqlite3 -o /tmp/aozora-verify
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560 --output /tmp/aozora-verification
@@ -133,7 +174,7 @@ OCRの指示を短縮する候補も実機で試しました。過去の既定�
 
 ```sh
 swift Scripts/generate_fixture.swift /tmp/aozora-fixture.jpg
-swiftc -parse-as-library AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift AozoraOCR/Services/Export/*.swift AozoraOCR/Persistence/ProjectStore.swift Scripts/verify_ocr.swift -lsqlite3 -o /tmp/aozora-verify
+swiftc -parse-as-library AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProcessing/*.swift AozoraOCR/Services/OCR/*.swift AozoraOCR/Services/Runtime/*.swift AozoraOCR/Services/Export/*.swift AozoraOCR/Persistence/ProjectStore.swift Scripts/verify_ocr.swift -lsqlite3 -o /tmp/aozora-verify
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 1280 --external
 /usr/bin/time -l /tmp/aozora-verify /tmp/aozora-fixture.jpg 2560 --external
 ```
