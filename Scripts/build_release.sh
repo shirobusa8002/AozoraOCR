@@ -63,7 +63,7 @@ case " $archs " in *' x86_64 '*) ;; *) printf '%s\n' 'x86_64 が含まれてい�
 for executable in llama-server inference-supervisor; do
     runtime_executable="$built_app/Contents/Resources/Inference/$executable"
     [[ -x "$runtime_executable" ]] || { printf '推論実行ファイルがありません: %s\n' "$executable" >&2; exit 1; }
-    /usr/bin/lipo -verify_arch arm64 x86_64 "$runtime_executable"
+    for architecture in arm64 x86_64; do /usr/bin/lipo -verify_arch "$architecture" "$runtime_executable"; done
     if /usr/bin/otool -L "$runtime_executable" | grep '^[[:space:]]' | grep -Ev '^[[:space:]]+(/usr/lib/|/System/Library/)' >/dev/null; then
         printf '推論ランタイムに外部ライブラリへの参照があります: %s\n' "$executable" >&2; exit 1
     fi
