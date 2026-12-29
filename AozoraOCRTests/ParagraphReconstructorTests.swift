@@ -60,6 +60,15 @@ struct ParagraphReconstructorTests {
         let multiple = try ParagraphReconstructor.reconstruct(page: page(url, blocks: [TextBlock(type: .paragraph, text: "  " + String(repeating: line, count: 6))]))
         #expect(multiple.result.blocks.first?.text.hasPrefix("  ") == true)
     }
+    @Test func equallyPlausibleBoundariesRequireReview() throws {
+        let url = try fixture(); defer { try? FileManager.default.removeItem(at: url) }
+        let text = String(repeating: "文", count: 10) + "。文。" + String(repeating: "文", count: 59)
+        let input = page(url, blocks: [TextBlock(type: .paragraph, text: text)])
+        let output = try ParagraphReconstructor.reconstruct(page: input)
+        #expect(output.needsReview)
+        #expect(output.diagnostics.contains { $0.contains("段落境界") })
+        #expect(output.result.blocks.map(\.text).joined().replacingOccurrences(of: "　", with: "") == text)
+    }
     @Test func uniformColumnStartsDoNotImplyContinuation() throws {
         let url = try fixture(allIndented: true); defer { try? FileManager.default.removeItem(at: url) }
         let line = String(repeating: "文", count: 11) + "。"
