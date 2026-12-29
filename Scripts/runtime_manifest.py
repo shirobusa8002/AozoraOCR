@@ -4,6 +4,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -39,6 +40,10 @@ def main():
                     buildOS=subprocess.check_output(['/usr/bin/sw_vers', '-productVersion'], text=True).strip())
     data['architectures'] = subprocess.check_output(['/usr/bin/lipo', '-archs', str(args.directory / 'llama-server')], text=True).split()
     data['files'] = {name: digest(args.directory / name) for name in FILES}
+    help_text = subprocess.check_output([str((args.directory / 'llama-server').resolve()), '--help'], text=True, stderr=subprocess.DEVNULL)
+    data['supportedOptions'] = sorted(set(re.findall(r'(?<![\w-])--[a-z][a-z0-9-]*', help_text)))
+    identity = {key: data[key] for key in ('commit', 'tag', 'files', 'architectures', 'minimumMacOS', 'supportedOptions', 'sourceSHA256')}
+    data['id'] = data['tag'] + '-' + data['commit'][:12] + '-' + hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:12]
     temporary = destination.with_suffix('.tmp')
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + '\n')
     temporary.replace(destination)

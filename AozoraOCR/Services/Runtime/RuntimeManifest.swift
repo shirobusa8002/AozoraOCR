@@ -17,9 +17,15 @@ struct RuntimeManifest: Codable, Equatable, Sendable {
     let buildOS: String
     let architectures: [String]
     let files: [String: String]
+    var supportedOptions: [String]? = nil
 
     static func load(from directory: URL) throws -> Self {
-        let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: directory.appendingPathComponent(fileName)))
+        let url = directory.appendingPathComponent(fileName)
+        let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 131_072 else {
+            throw LocalInferenceError.startup("マニフェストのファイル形式・サイズが不正です。")
+        }
+        let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
         try value.validate()
         return value
     }
@@ -39,7 +45,7 @@ struct RuntimeManifest: Codable, Equatable, Sendable {
     static func sha256(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
         var hash = SHA256()
-        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { try Task.checkCancellation(); hash.update(data: data) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
     func verifyFiles(in directory: URL) throws {
