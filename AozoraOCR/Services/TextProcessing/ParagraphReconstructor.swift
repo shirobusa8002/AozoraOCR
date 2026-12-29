@@ -86,7 +86,7 @@ struct ParagraphReconstructor: Sendable {
         guard abs(estimated - visibleTotal) <= max(8, visibleTotal / 12) else { return unchanged(original, "画像とOCR文字数が一致しません（画像約\(estimated)、OCR \(visibleTotal)）。") }
         let allBoundaries = tokenBoundaries(tokens, blockStarts: Set(existing))
         let maximumBottom = columns.map(\.bottom).max() ?? 0
-        var geometric: [Int: Bool] = [:]; var cumulative = 0; var lastGeometric = 0
+        var geometric: [Int: Bool] = [:]; var cumulative = 0; var lastGeometric = 0; var ambiguousCount = 0
         for index in columns.indices.dropLast() {
             cumulative += counts[index]
             let next = columns[index + 1]
@@ -98,7 +98,13 @@ struct ParagraphReconstructor: Sendable {
             let candidates = allBoundaries.filter { boundary in
                 boundary.position > lastGeometric && abs(boundary.visible - cumulative) <= tolerance && boundary.terminal
             }
-            guard let closest = candidates.min(by: { abs($0.visible - cumulative) < abs($1.visible - cumulative) }) else { continue }
+            let ranked = candidates.sorted { abs($0.visible - cumulative) < abs($1.visible - cumulative) }
+            guard let closest = ranked.first else { continue }
+            if ranked.count > 1 {
+                let firstDistance = abs(ranked[0].visible - cumulative)
+                let secondDistance = abs(ranked[1].visible - cumulative)
+                if secondDistance - firstDistance <= 1 { ambiguousCount += 1 }
+            }
             let nearbyOriginal = existing.min(by: { abs($0 - closest.position) < abs($1 - closest.position) })
             let position = nearbyOriginal.map { abs($0 - closest.position) <= 1 ? $0 : closest.position } ?? closest.position
             if position > lastGeometric { geometric[position] = indented || next.gapBefore; lastGeometric = position }
@@ -124,13 +130,13 @@ struct ParagraphReconstructor: Sendable {
         var result = original
         let sameBlocks = original.blocks.map(\.text) == rebuilt.map(\.text) && original.blocks.map(\.type) == rebuilt.map(\.type)
         if !sameBlocks { result.blocks = rebuilt }
-        var review = false
+        var review = ambiguousCount > 0
         let hasDistinctIndentGroup = columns.contains { $0.top - baseline > Int(Double(pitch) * 0.55) }
         if hasDistinctIndentGroup, columns[0].top - baseline <= Int(Double(pitch) * 0.4), let first = rebuilt.first, first.type == .paragraph, !first.text.hasPrefix("　"), !original.continuesFromPreviousPage {
             result.continuesFromPreviousPage = true; review = true
         }
         let changed = result != original
-        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)" ] + (review ? ["先頭列の継続判定を確認してください。"] : []))
+        return ParagraphReconstruction(result: result, changed: changed, needsReview: review, diagnostics: ["縦列\(columns.count)、文字間隔約\(pitch)px、段落\(rebuilt.count)"] + (ambiguousCount > 0 ? ["候補が近い段落境界\(ambiguousCount)か所を確認してください。"] : []) + (result.continuesFromPreviousPage != original.continuesFromPreviousPage ? ["先頭列の継続判定を確認してください。"] : []))
     }
     private static func unchanged(_ result: OCRResult, _ reason: String) -> ParagraphReconstruction { ParagraphReconstruction(result: result, changed: false, needsReview: true, diagnostics: [reason]) }
     private static func median(_ values: [Int]) -> Int { let sorted = values.sorted(); return sorted[sorted.count / 2] }
