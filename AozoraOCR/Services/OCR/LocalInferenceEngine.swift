@@ -108,7 +108,7 @@ actor LocalInferenceEngine {
     private var connection: InferenceConnection?
     private var configuration: LocalModelConfiguration?
     private var generation = UUID()
-    private let directory: URL?
+    private var directory: URL?
     private let startupTimeout: Duration
     private let probe: (@Sendable (URLRequest) async throws -> Data)?
 
@@ -116,6 +116,11 @@ actor LocalInferenceEngine {
         directory = runtimeDirectory ?? Bundle.main.resourceURL?.appendingPathComponent("Inference")
         self.startupTimeout = startupTimeout
         self.probe = probe
+    }
+    func useRuntimeDirectory(_ directory: URL) async {
+        guard self.directory != directory else { return }
+        await stop()
+        self.directory = directory
     }
     func currentState() -> InferenceEngineState {
         if state == .ready, runtime?.process.isRunning != true { state = .failed }
@@ -224,6 +229,15 @@ actor LocalInferenceEngine {
             if generation == id { await stop(finalState: error is CancellationError ? .stopped : .failed) }
             throw error
         }
+    }
+    func interruptForValidation() async throws -> Bool {
+        guard state == .ready, let runtime else { throw LocalInferenceError.startup("検証用の推論プロセスがありません。") }
+        runtime.process.interrupt()
+        await runtime.waitForExit()
+        return currentState() == .failed
+    }
+    func validationMemorySample() async -> UInt64 {
+        await RuntimeProcessTools.memoryBytes(supervisorPID: runtime?.process.processIdentifier)
     }
     private func probeRequest(_ request: URLRequest) async throws -> Data {
         if let probe { return try await probe(request) }

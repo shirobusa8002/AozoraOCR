@@ -22,7 +22,7 @@ struct RuntimeRegressionCorpus: Sendable {
             guard RuntimeValidationStore.validID(fixture.id), RuntimeValidationStore.validID(fixture.image), fixture.maximumCharacterErrors >= 0 else { throw LocalInferenceError.startup("検証原稿のパス・基準が不正です。") }
             identities[fixture.image] = try RuntimeManifest.sha256(directory.appendingPathComponent(fixture.image))
         }
-        return try Self(directory: directory, fixtures: document.fixtures, fingerprint: RuntimeValidationContext.fingerprint(identities))
+        return try Self(directory: directory.absoluteURL, fixtures: document.fixtures, fingerprint: RuntimeValidationContext.fingerprint(identities))
     }
     static func metric(fixture: Fixture, result: OCRResult, seconds: Double) -> RuntimePageMetric {
         func plain(_ text: String) -> String {

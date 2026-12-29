@@ -1,0 +1,137 @@
+import Foundation
+
+struct RuntimeRegressionWorker: Sendable {
+    let load: @Sendable () async throws -> Void
+    let recognize: @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse
+    let stop: @Sendable () async -> Void
+    let interrupt: @Sendable () async throws -> Bool
+    let memory: @Sendable () async -> UInt64
+    init(load: @escaping @Sendable () async throws -> Void, recognize: @escaping @Sendable (OCRPage, OCRSettings) async throws -> OCRResponse,
+         stop: @escaping @Sendable () async -> Void, interrupt: @escaping @Sendable () async throws -> Bool, memory: @escaping @Sendable () async -> UInt64) {
+        self.load = load; self.recognize = recognize; self.stop = stop; self.interrupt = interrupt; self.memory = memory
+    }
+    init(directory: URL, config: LocalModelConfiguration) {
+        let engine = LocalInferenceEngine(runtimeDirectory: directory)
+        load = { _ = try await engine.ensureReady(configuration: config) }
+        recognize = { page, settings in
+            do {
+                let connection = try await engine.ensureReady(configuration: config)
+                var local = settings; local.endpoint = connection.endpoint; local.model = InferenceConnection.modelAlias
+                return try await OCRClient(bearerToken: connection.token).recognize(page: page, settings: local)
+            } catch {
+                if Task.isCancelled { await engine.stop(); throw CancellationError() }
+                throw error
+            }
+        }
+        stop = { await engine.stop() }
+        interrupt = { try await engine.interruptForValidation() }
+        memory = { await engine.validationMemorySample() }
+    }
+}
+
+actor RuntimeRegressionRunner {
+    private(set) var progress = ""
+    private(set) var isRunning = false
+    private let worker: @Sendable (URL, LocalModelConfiguration) -> RuntimeRegressionWorker
+    init(worker: @escaping @Sendable (URL, LocalModelConfiguration) -> RuntimeRegressionWorker = { RuntimeRegressionWorker(directory: $0, config: $1) }) { self.worker = worker }
+
+    func run(baseline: RuntimeDescriptor, candidate: RuntimeDescriptor, config: LocalModelConfiguration, settings: OCRSettings,
+             corpus: RuntimeRegressionCorpus, store: RuntimeValidationStore = RuntimeValidationStore()) async throws -> RuntimeValidationRecord {
+        guard !isRunning else { throw LocalInferenceError.startup("回帰テストは既に実行中です。") }
+        isRunning = true; defer { isRunning = false; progress = "" }
+        let root = store.directory.appendingPathComponent("Reports/\(UUID().uuidString)")
+        let base = try await evaluate(runtime: baseline, config: config, settings: settings, corpus: corpus, store: store,
+                                      output: root.appendingPathComponent("baseline"), baseline: nil)
+        try Task.checkCancellation()
+        return try await evaluate(runtime: candidate, config: config, settings: settings, corpus: corpus, store: store,
+                                  output: root.appendingPathComponent("candidate"), baseline: base)
+    }
+    private func evaluate(runtime: RuntimeDescriptor, config: LocalModelConfiguration, settings: OCRSettings, corpus: RuntimeRegressionCorpus,
+                          store: RuntimeValidationStore, output: URL, baseline: RuntimeValidationRecord?) async throws -> RuntimeValidationRecord {
+        guard let manifest = runtime.manifest else { throw LocalInferenceError.startup("回帰テストにはマニフェストが必要です。") }
+        progress = "\(runtime.displayVersion): ファイルとモデルを照合中"
+        let context = try await Task.detached {
+            let urls = try config.resolve()
+            try manifest.verifyFiles(in: runtime.directory)
+            return try RuntimeValidationContext.make(manifest: manifest, model: urls.model, projector: urls.projector, settings: settings, fixturesFingerprint: corpus.fingerprint)
+        }.value
+        var record = RuntimeValidationRecord(runtimeID: manifest.id, context: context, status: .running, startedAt: Date())
+        record.baselineRuntimeID = baseline?.runtimeID; record.baselinePages = baseline?.pages ?? []; record.reportDirectory = output.path
+        try store.save(record)
+        let worker = worker(runtime.directory, config)
+        let clock = ContinuousClock()
+        do {
+            if let baseline, baseline.status != .passed { throw LocalInferenceError.startup("基準ランタイムの検証に失敗したため候補を合格にできません。\n" + baseline.failures.joined(separator: "\n")) }
+            progress = "\(runtime.displayVersion): モデル読み込み"
+            let start = clock.now; try await worker.load()
+            record.loadSeconds = Self.seconds(start.duration(to: clock.now)); record.checks["load"] = true
+            record.memorySamples.append(await worker.memory())
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            let projectStore = try ProjectStore(url: output.appendingPathComponent("verification.aozoraocr"), create: true)
+            var project = BookProject(); project.settings = settings
+            for repetition in 0..<3 {
+                for fixture in corpus.fixtures {
+                    try Task.checkCancellation()
+                    progress = "\(runtime.displayVersion): \(fixture.id) \(repetition + 1)/3"
+                    var page = OCRPage(sourceURL: corpus.directory.appendingPathComponent(fixture.image), order: project.pages.count)
+                    let start = clock.now
+                    let response = try await worker.recognize(page, settings)
+                    guard let result = response.result else { throw LocalInferenceError.startup("検証原稿のJSON応答が不正です。") }
+                    let metric = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: Self.seconds(start.duration(to: clock.now)))
+                    record.pages.append(metric)
+                    guard RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: metric) else { throw LocalInferenceError.startup("\(fixture.id)の精度基準に不合格です。CER誤り数: \(metric.characterErrors)、ルビ: \(metric.rubyMatched)/\(metric.rubyExpected)") }
+                    if let base = baseline?.pages.first(where: { $0.fixture == fixture.id }),
+                       metric.characterErrors > base.characterErrors || metric.rubyMatched < base.rubyMatched || (base.blockTypesMatch && !metric.blockTypesMatch) {
+                        throw LocalInferenceError.startup("\(fixture.id)が現行ランタイムより悪化しました。")
+                    }
+                    page.result = result; page.rawResponse = response.rawResponse; page.status = .completed
+                    project.pages.append(page); try projectStore.save(project)
+                    guard try projectStore.load(BookProject.self) == project else { throw LocalInferenceError.startup("保存・再読込の結果が一致しません。") }
+                    for (format, name) in [(ExportFormat.aozora, "result.txt"), (.markdown, "result.md")] {
+                        let text = TextExporter.render(project: project, format: format)
+                        guard !text.isEmpty else { throw LocalInferenceError.startup("書き出しが空です。") }
+                        let url = output.appendingPathComponent(name)
+                        try text.write(to: url, atomically: true, encoding: .utf8)
+                        guard try String(contentsOf: url, encoding: .utf8) == text else { throw LocalInferenceError.startup("書き出しの読み戻しが一致しません。") }
+                    }
+                    record.checks["ocr-and-accuracy"] = true; record.checks["save-reload-export"] = true
+                    record.memorySamples.append(await worker.memory()); try store.save(record)
+                }
+            }
+            let page = OCRPage(sourceURL: corpus.directory.appendingPathComponent(corpus.fixtures[0].image), order: 0)
+            progress = "\(runtime.displayVersion): キャンセル・タイムアウト・再ロード"
+            let request = Task { try await worker.recognize(page, settings) }
+            defer { request.cancel() }
+            try await Task.sleep(for: .milliseconds(200)); request.cancel()
+            do { _ = try await request.value; throw LocalInferenceError.startup("キャンセル前に応答が完了し、中断を検証できませんでした。") }
+            catch is CancellationError { record.checks["cancel"] = true }
+            await worker.stop(); try await worker.load()
+            var timeout = settings; timeout.timeout = 0.001; timeout.retries = 0
+            do { _ = try await worker.recognize(page, timeout); throw LocalInferenceError.startup("タイムアウトを検証できませんでした。") }
+            catch OCRClientError.disconnected { record.checks["timeout"] = true }
+            await worker.stop(); try await worker.load()
+            guard try await worker.interrupt() else { throw LocalInferenceError.startup("予期しない終了を検知できませんでした。") }
+            record.checks["unexpected-exit"] = true
+            try await worker.load(); await worker.stop(); try await worker.load()
+            record.checks["release-reload"] = true
+            record.memorySamples.append(await worker.memory())
+            record.status = .passed
+        } catch {
+            record.status = .failed; record.failures.append(Task.isCancelled ? "検証をキャンセルしました。" : error.localizedDescription)
+        }
+        await worker.stop()
+        record.completedAt = Date(); try store.save(record)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try encoder.encode(record).write(to: output.appendingPathComponent("report.json"), options: .atomic)
+        let lines = ["# Runtime regression: \(runtime.displayVersion)", "Status: \(record.status.rawValue)",
+                     "Environment: \(context.environment.chip), \(context.environment.osVersion)",
+                     "Load seconds: \(record.loadSeconds ?? 0)", "Memory samples (app and owned inference processes): \(record.memorySamples)"] + record.failures
+        try lines.joined(separator: "\n\n").write(to: output.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
+        if Task.isCancelled { throw CancellationError() }
+        return record
+    }
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+}
