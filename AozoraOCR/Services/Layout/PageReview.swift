@@ -41,11 +41,16 @@ struct PageReview {
         return !value.isEmpty && result.blocks.contains { normalized($0.text).contains(value) }
     }
     private static func headerIsConfirmed(_ header: String, pageIndex: Int, pages: [OCRPage], result: OCRResult) -> Bool {
-        guard !appearsInBody(header, result: result) else { return false }
+        let value = normalized(header)
+        guard !value.hasPrefix("「"), !value.hasPrefix("『"), value.count <= 40,
+              !appearsInBody(header, result: result) else { return false }
         let current = evidence(pages[pageIndex], matching: header)
         guard !current.isEmpty else { return false }
         return pages.indices.contains { other in
-            guard other != pageIndex, effectiveType(pages[other]) == .body,
+            guard other != pageIndex, pages[other].id != pages[pageIndex].id,
+                  pages[other].sourceURL.standardizedFileURL != pages[pageIndex].sourceURL.standardizedFileURL,
+                  pages[other].status != .excluded, effectiveType(pages[other]) == .body,
+                  !pages[other].restoredTexts.contains(header), !pages[other].excludedTexts.contains(header),
                   let peer = pages[other].result,
                   peer.runningHeaders.contains(where: { normalized($0) == normalized(header) }),
                   !appearsInBody(header, result: peer) else { return false }
@@ -60,8 +65,11 @@ struct PageReview {
         guard !current.isEmpty else { return false }
         return pages.indices.contains { other in
             let delta = other - pageIndex
-            guard delta != 0, abs(delta) <= 2, effectiveType(pages[other]) == .body,
+            guard delta != 0, abs(delta) <= 2, pages[other].id != pages[pageIndex].id,
+                  pages[other].sourceURL.standardizedFileURL != pages[pageIndex].sourceURL.standardizedFileURL,
+                  pages[other].status != .excluded, effectiveType(pages[other]) == .body,
                   let peer = pages[other].result, let peerNumber = peer.pageNumber,
+                  !pages[other].restoredTexts.contains(peerNumber), !pages[other].excludedTexts.contains(peerNumber),
                   let peerValue = Int(normalized(peerNumber)), !appearsInBody(peerNumber, result: peer) else { return false }
             let (expected, overflow) = value.addingReportingOverflow(delta)
             guard !overflow, expected == peerValue else { return false }
@@ -73,7 +81,7 @@ struct PageReview {
         // Read evidence from a snapshot so updates never affect another page's decision.
         let snapshot = pages
         for index in pages.indices {
-            guard let result = snapshot[index].result, !snapshot[index].reviewConfirmed, !snapshot[index].isProofread else { continue }
+            guard let result = snapshot[index].result, snapshot[index].status != .excluded, !snapshot[index].reviewConfirmed, !snapshot[index].isProofread else { continue }
             let kind = effectiveType(snapshot[index])
             let automatic = Set(result.runningHeaders + [result.pageNumber].compactMap { $0 })
             var held = snapshot[index].heldTexts.filter { !automatic.contains($0) }
