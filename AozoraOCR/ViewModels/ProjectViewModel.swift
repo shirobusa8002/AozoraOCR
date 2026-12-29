@@ -108,9 +108,28 @@ final class ProjectViewModel: ObservableObject {
     func importURLs(_ urls: [URL]) {
         guard !isBusy else { error = "処理を終えてから画像を追加してください。"; return }
         let projectID = project.id
+        let startingIndex = Set(project.pages.map(\.sourceURL)).count
         Task {
             do {
-                var added = try await Task.detached { try ImageProcessor().importPages(urls: urls) }.value
+                var added = try await Task.detached {
+                    var imported = try ImageProcessor().importPages(urls: urls)
+                    var positions: [URL: Int] = [:]
+                    var suggestions: [URL: PageType] = [:]
+                    for i in imported.indices {
+                        let url = imported[i].sourceURL
+                        if positions[url] == nil {
+                            let sourceIndex = startingIndex + positions.count
+                            positions[url] = sourceIndex
+                            suggestions[url] = PageTypeClassifier.suggest(url: url, sourceIndex: sourceIndex)
+                        }
+                        if let suggestion = suggestions[url] {
+                            imported[i].suggestedPageType = suggestion
+                            imported[i].reviewReasons.append("pageType")
+                            imported[i].needsReview = true
+                        }
+                    }
+                    return imported
+                }.value
                 guard project.id == projectID else { return }
                 for i in added.indices { added[i].order = project.pages.count + i; if added[i].needsReview && !added[i].reviewReasons.contains("image") { added[i].reviewReasons.append("image") } }
                 project.pages.append(contentsOf: added)
@@ -229,6 +248,17 @@ final class ProjectViewModel: ObservableObject {
         project.pages.swapAt(i, destination)
         for n in project.pages.indices { project.pages[n].order = n }; scheduleSave()
     }
+    func setPageType(_ type: PageType?) {
+        guard !isBusy, let i = selectedIndex else { return }
+        project.pages[i].pageTypeOverride = type
+        project.pages[i].reviewConfirmed = false
+        project.pages[i].reviewReasons.removeAll { $0 == "pageType" }
+        let effective = type ?? project.pages[i].suggestedPageType ?? project.pages[i].result?.pageType
+        if effective == .cover || effective == .frontispiece { project.pages[i].reviewReasons.append("pageType") }
+        if project.pages[i].result != nil { PageReview.assess(&project.pages) }
+        else { project.pages[i].needsReview = !project.pages[i].reviewReasons.isEmpty }
+        scheduleSave()
+    }
     func classifyCandidate(_ text: String, as disposition: String) {
         guard let i = selectedIndex else { return }
         project.pages[i].result?.runningHeaders.removeAll { $0 == text }
@@ -241,7 +271,10 @@ final class ProjectViewModel: ObservableObject {
         case "復元": project.pages[i].restoredTexts.append(text)
         default: project.pages[i].excludedTexts.append(text)
         }
-        project.pages[i].needsReview = disposition == "保留"; project.pages[i].reviewConfirmed = false
+        project.pages[i].reviewConfirmed = false
+        project.pages[i].reviewReasons.removeAll { $0 == "manualFurniture" }
+        if !project.pages[i].heldTexts.isEmpty { project.pages[i].reviewReasons.append("manualFurniture") }
+        PageReview.assess(&project.pages)
         scheduleSave()
     }
     func splitSelected() {
