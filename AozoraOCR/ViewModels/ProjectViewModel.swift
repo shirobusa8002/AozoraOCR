@@ -80,7 +80,7 @@ final class ProjectViewModel: ObservableObject {
     var canConfirmSelected: Bool {
         guard !isBusy, let index = selectedIndex else { return false }
         let page = project.pages[index]
-        return page.isReviewTarget && page.status == .completed && page.result != nil && !page.reviewReasons.contains("response")
+        return !page.reviewConfirmed && page.status == .completed && page.result != nil && !page.reviewReasons.contains("response")
     }
     func confirmSelected() {
         guard canConfirmSelected, let index = selectedIndex else { return }
