@@ -75,5 +75,8 @@ for (size, scale) in slots {
 }
 let encoder: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
 try JSONSerialization.data(withJSONObject: ["images": images, "info": ["author": "xcode", "version": 1]], options: encoder).write(to: icon.appendingPathComponent("Contents.json"), options: .atomic)
-try JSONSerialization.data(withJSONObject: ["info": ["author": "xcode", "version": 1]], options: encoder).write(to: assets.appendingPathComponent("Contents.json"), options: .atomic)
+let catalogInfo = assets.appendingPathComponent("Contents.json")
+if !FileManager.default.fileExists(atPath: catalogInfo.path) {
+    try JSONSerialization.data(withJSONObject: ["info": ["author": "xcode", "version": 1]], options: encoder).write(to: catalogInfo, options: .atomic)
+}
 print(icon.appendingPathComponent("icon_512x512@2x.png").path)
