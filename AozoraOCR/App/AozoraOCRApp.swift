@@ -2,17 +2,42 @@ import SwiftUI
 
 @main
 struct AozoraOCRApp: App {
-    @StateObject private var model = ProjectViewModel()
+    @StateObject private var model: ProjectViewModel
+    init() {
+        let instance = ProjectViewModel()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-review-fixture") {
+            ReviewUITestFixture.install(on: instance)
+        }
+        #endif
+        _model = StateObject(wrappedValue: instance)
+    }
     var body: some Scene {
         WindowGroup {
             ContentView(model: model)
                 .onOpenURL { model.open($0) }
                 .onChange(of: model.project) { _, _ in model.scheduleSave() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.flush() }
-                .task { model.checkConnection() }
+                .task {
+                    #if DEBUG
+                    if !ProcessInfo.processInfo.arguments.contains("-ui-testing-review-fixture") { model.checkConnection() }
+                    #else
+                    model.checkConnection()
+                    #endif
+                }
         }
         .defaultSize(width: 1200, height: 780)
         .commands {
+            CommandMenu("校正") {
+                Button("前の要確認ページ") { model.navigateReview(.previous) }
+                    .keyboardShortcut(.leftArrow, modifiers: [.option, .command])
+                    .disabled(!model.canNavigateReview(.previous))
+                Button("次の要確認ページ") { model.navigateReview(.next) }
+                    .keyboardShortcut(.rightArrow, modifiers: [.option, .command])
+                    .disabled(!model.canNavigateReview(.next))
+                Divider()
+                Button("確認済みにする") { model.confirmSelected() }.disabled(!model.canConfirmSelected)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("新規プロジェクト") { model.newProject() }.keyboardShortcut("n")
                 Button("プロジェクトを開く…") { model.openPanel() }.keyboardShortcut("o")
