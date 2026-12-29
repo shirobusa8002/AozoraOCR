@@ -13,4 +13,53 @@ final class AozoraOCRUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
     }
+    func testReviewNavigationShortcutsMenuAndReasons() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-review-fixture"]
+        app.launch()
+        let selected = app.staticTexts["selected.page.name"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 10))
+        XCTAssertEqual(selected.label, "ui-test-01.png")
+        XCTAssertTrue(app.staticTexts["review.count"].label.contains("2"))
+        let editor = app.textViews.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertEqual(selected.label, "ui-test-01.png", "通常の矢印キーはページ移動に使わない")
+        app.typeKey(.rightArrow, modifierFlags: [.option, .command])
+        XCTAssertTrue(NSPredicate(format: "label == %@", "ui-test-22.png").evaluate(with: selected) || selected.waitForExistence(timeout: 5))
+        XCTAssertEqual(selected.label, "ui-test-22.png")
+        XCTAssertTrue(app.staticTexts["review.reason.0"].label.contains("柱"))
+        XCTAssertTrue(app.staticTexts["review.reason.1"].label.contains("認識"))
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "要確認の理由"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["review.previous"].click()
+        XCTAssertEqual(selected.label, "ui-test-01.png")
+        app.typeKey(.leftArrow, modifierFlags: [.option, .command])
+        XCTAssertEqual(selected.label, "ui-test-22.png", "先頭から末尾へ折り返す")
+        app.menuBars.menuBarItems["校正"].click()
+        app.menuItems["次の要確認ページ"].click()
+        XCTAssertEqual(selected.label, "ui-test-01.png", "末尾から先頭へ折り返す")
+        app.buttons["review.confirm"].click()
+        XCTAssertTrue(app.staticTexts["review.count"].label.contains("1"))
+        XCTAssertEqual(selected.label, "ui-test-01.png", "全ページ表示では現在位置に留まる")
+    }
+    func testConfirmInReviewFilterMovesToNextTarget() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-review-fixture"]
+        app.launch()
+        let selected = app.staticTexts["selected.page.name"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 10))
+        let filter = app.popUpButtons["page.filter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.click()
+        app.menuItems["要確認"].click()
+        app.buttons["review.confirm"].click()
+        XCTAssertEqual(selected.label, "ui-test-22.png")
+        XCTAssertTrue(app.staticTexts["review.count"].label.contains("1"))
+        XCTAssertFalse(app.buttons["review.next"].isEnabled)
+    }
+
 }

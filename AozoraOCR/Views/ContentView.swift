@@ -68,7 +68,7 @@ struct ContentView: View {
     private var pageList: some View {
         VStack(alignment: .leading) {
             Text("ページ一覧  \(model.project.pages.count)").font(.headline)
-            Picker("絞り込み", selection: $model.filter) { ForEach(ProjectViewModel.PageFilter.allCases) { Text($0.rawValue).tag($0) } }
+            Picker("絞り込み", selection: $model.filter) { ForEach(ProjectViewModel.PageFilter.allCases) { Text($0.rawValue).tag($0) } }.accessibilityIdentifier("page.filter")
             HStack {
                 Text("要確認 \(model.reviewCount) 件").accessibilityIdentifier("review.count")
                 Spacer()
