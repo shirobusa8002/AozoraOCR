@@ -34,6 +34,32 @@ struct FurnitureReviewTests {
         #expect(pages[0].heldTexts.contains("101"))
         #expect(pages[0].result?.blocks[0].text == "101人が集まった。")
     }
+    @Test func alternatingHeadersAndPageNumbersUseParityAndPosition() {
+        var pages = (0..<4).map { index -> OCRPage in
+            let header = index.isMultiple(of: 2) ? "奇数柱" : "偶数柱"
+            let number = String(101 + index)
+            var value = page(index + 1, header: header, recognized: header, pageNumber: number)
+            value.layoutRegions[0].rect.origin.x = index.isMultiple(of: 2) ? 0.60 : 0.15
+            value.layoutRegions[1].rect.origin.x = index.isMultiple(of: 2) ? 0.08 : 0.84
+            return value
+        }
+        PageReview.assess(&pages)
+        #expect(pages.allSatisfy { $0.heldTexts.isEmpty })
+        pages[3].result?.pageNumber = "201"
+        pages[3].layoutRegions[1].text = "201"
+        PageReview.assess(&pages)
+        #expect(pages[3].heldTexts.contains("201"))
+        #expect(!pages[2].heldTexts.contains("103"))
+    }
+    @Test func punctuatedNumberDoesNotMatchImageDigits() {
+        var first = page(1, pageNumber: ": 101")
+        first.layoutRegions[1].text = "101"
+        let second = page(2, pageNumber: "102")
+        var pages = [first, second]
+        PageReview.assess(&pages)
+        #expect(pages[0].heldTexts.contains(": 101"))
+        #expect(pages[1].heldTexts.contains("102"))
+    }
     @Test func repeatedDialogueAndChapterTextArePreserved() {
         var pages = [page(1, header: "「おはよう」", recognized: "「おはよう」"), page(2, header: "「おはよう」", recognized: "「おはよう」")]
         PageReview.assess(&pages)
