@@ -69,6 +69,7 @@ for executable in llama-server inference-supervisor; do
     fi
     /usr/bin/codesign --force --sign - "$runtime_executable"
 done
+python3 "$repo_dir/Scripts/runtime_manifest.py" "$built_app/Contents/Resources/Inference" --refresh
 /usr/bin/codesign --force --sign - "$built_app"
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$built_app"
 

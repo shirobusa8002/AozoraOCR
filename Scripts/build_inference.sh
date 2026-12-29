@@ -50,3 +50,6 @@ for executable in llama-server inference-supervisor; do
         echo "配布できない動的ライブラリ参照: $executable" >&2; exit 1
     fi
 done
+
+python3 "$repo_dir/Scripts/runtime_manifest.py" "$output" --tag b13743 --revision "$revision" \
+    --source-sha256 d8a956f315a190fd25b1f11103a8394b1009d05fa18d63715731d25c4039fd92
