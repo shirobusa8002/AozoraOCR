@@ -75,6 +75,20 @@ class SummaryTests(unittest.TestCase):
                                                  runningHeadersMatch=True, hasUncertainTexts=False),
                                  continuityMatches=True, illustrationsMatch=True, illustrationDifferences=[])
 
+    def test_two_route_quality_with_an_unparseable_page(self):
+        self.controlled()
+        for row in self.rows:
+            for key in ("candidate", "candidateLoadMS", "candidateMatchesDirect", "candidateMatchesHTTP", "executionOrder"):
+                del row[key]
+            row["directFirst"] = row["round"] == 2
+        self.rows[0]["sameOutput"] = False
+        self.rows[0]["direct"] = dict(elapsedMS=1, accepted=False)
+        result = summarize(self.rows, 3, 2)
+        self.assertEqual(result["direct"]["qualityByPage"][0]["failedChecks"], {"unparseable": 1})
+        self.assertEqual(result["http"]["qualityByPage"][0]["failedChecks"], {})
+        self.assertNotIn("paired", result)
+        self.assertFalse(result["equivalent"] or result["accurate"])
+
     def test_quality_by_page_keeps_tolerated_and_shared_errors(self):
         self.controlled()
         for name in ("http", "direct", "candidate"):

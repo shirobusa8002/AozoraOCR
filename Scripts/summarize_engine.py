@@ -54,9 +54,6 @@ def add_controlled_stats(summary, rows, runs):
         times = [sum(positive(r[name]["timings"]["predicted_ms"]) for r in run) for run in runs]
         summary[name]["generationMS"] = times
         summary[name]["peakRSSBytes"] = max(positive(row[name]["peakRSSBytes"]) for row in rows)
-    for name in ("http", "direct", "candidate"):
-        summary[name]["qualityByPage"] = [
-            page_quality([run[page][name] for run in runs]) for page in range(len(runs[0]))]
     summary["matchedWorkloads"] = sum(
         workload(row["direct"]["timings"]) == workload(row["candidate"]["timings"]) for row in rows)
     if summary["equivalent"] and summary["matchedWorkloads"] == len(rows):
@@ -178,6 +175,12 @@ def summarize(rows, rounds, pages):
         summary[backend] = result
     if profiled:
         summary["samples"] = [rank_sample(row["direct"]["metal"]) for row in rows]
+    # Older two-route logs may predate pageChecks. If present, validate both
+    # routes, even when only one of them produced parseable OCR.
+    if controlled or any("pageChecks" in row[name] for row in rows for name in backends):
+        for name in backends:
+            summary[name]["qualityByPage"] = [
+                page_quality([run[page][name] for run in runs]) for page in range(pages)]
     if controlled:
         add_controlled_stats(summary, rows, runs)
     return summary
