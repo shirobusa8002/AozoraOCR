@@ -372,6 +372,44 @@ Apple Siliconで `Scripts/build_ocr_engine.sh` を実行後、他のGPU試験を
 
 両形状とも8 SIMDグループで、共有メモリ量、予熱、実行順、照合方法、終了コードは[IQ3_XXSのタイル数比較](#iq3_xxsのmmaタイル数を比較する)と共通です。測定値は形状ごとに集計し、各行の4タイルを基準にします。
 
+### Muse GlimmerのIQ3_S形状別MMAを比較する
+
+Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成2ページの準備を済ませます。GPU試験は一つずつ実行します。
+
+```sh
+(
+  set -e
+  dir=$(mktemp -d .build/iq3-fixed.XXXXXX)
+  echo "$dir"
+  for round in 1 2 3; do
+    Scripts/benchmark_iq3.sh --mma-fixed-s > "$dir/$round.csv"
+    test "$(wc -l < "$dir/$round.csv")" -eq 217
+  done
+)
+```
+
+[形状別関数](../Engine/iq3-mma-fixed.h)は、読み込んだb13743のMMAテンプレートから別名のMetal関数を作ります。`args.ne00 / 64` をテンプレート引数で固定し、現行の関数も同じライブラリに残します。生成済みシェーダーのファイルは変更しません。どちらもIQ3_S、F32入力2本、4タイル、8 SIMDグループ、加算融合なしです。
+
+| 重みの形状 | 64要素の区間数 | Metal関数 |
+|---|---:|---|
+| 6656 × 19968 | 104 | `aozora_iq3_s_6656x19968_nt4_rt1` |
+| 19968 × 6656 | 312 | `aozora_iq3_s_19968x6656_nt4_rt1` |
+
+[単体試験](../Engine/benchmark-iq3.mm)は形状ごとに固定シードの合成重みと右入力3組を使用します。各入力で初回の出力全要素をビット照合し、各関数18回の予熱と36回の測定で初回出力との一致を確認します。先行する関数を交互に変えます。`different_f32` は初回の不一致要素数です。形状ごとに各行の `100 * (stock_us - fixed_us) / stock_us` の中央値を求めます。終了コード0は全ビット一致、1は関数間の不一致、2は不安定な出力や計測失敗です。
+
+#### 6656列の実モデル比較
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 4 --compare-fixed-s \
+  > .build/ocr-engine/fixed-s.jsonl
+python3 -B Scripts/summarize_engine.py .build/ocr-engine/fixed-s.jsonl --rounds 4 --pages 2
+```
+
+両方式とも2スロットで、各周で起動順を反転します。候補のみ `AOZORA_PAGE_PAIR=fixed` を設定し、両スロットが生成中の6656 × 19968だけで専用関数を使用します。入力評価、単独生成、逆形状は現行経路を維持します。演算ごとのGPU同期は行いません。比較CLIは専用関数の呼び出しがない場合に停止します。集計では[現行モデルの診断](validation.md#同時生成で切り替わる関数)に基づき、同時生成1ステップに56回の呼び出しを確認します。モデル変更時にはこの回数を再確認してください。
+
+`firstMS` は先頭ページ受信まで、`totalMS` は2ページ目受信までの時間です。両者は重なるため合算しません。`includingLoadMS` は起動込みです。比較と集計の終了コードは0が一致かつ正解照合合格、1が出力差、2が計測失敗、3が出力一致かつ正解照合不合格です。3でも速度を集計できます。
+
 ### 2トークン生成のMetal診断
 
 Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成2ページの準備を済ませてから実行します。試行回数の引数は付けません。
