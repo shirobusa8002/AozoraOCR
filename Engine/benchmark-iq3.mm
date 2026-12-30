@@ -68,7 +68,7 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     return state;
 }
 
-// b13743 ggml-metal-device.cpp: 19968 > 6144 rows, 6656/64 >= 8 K steps.
+// b13743 ggml-metal-device.cpp: both shapes have > 6144 rows and >= 8 K steps.
 // Keep rt1, eight SIMD groups and no fused residual ADD for all tile counts.
 static constexpr int16_t mmaNSG = 8;
 static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path) {
@@ -83,6 +83,7 @@ static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path) {
     return library;
 }
 
+template<typename Block>
 static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary> library, int nt) {
     if (nt != 1 && nt != 2 && nt != 4) { throw std::runtime_error("Unsupported MMA tile count"); }
     NSError * error = nil;
@@ -96,12 +97,13 @@ static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary
     }
     [values setConstantValue:&ne00 type:MTLDataTypeInt atIndex:FC_MUL_MV_MMA + 4];
     [values setConstantValue:&add type:MTLDataTypeBool atIndex:FC_MUL_MV_MMA + 5];
-    NSString * entry = [NSString stringWithFormat:@"kernel_mul_mv_mma_iq3_xxs_f32_nt%d_rt1", nt];
+    NSString * type = Layout<Block>::xxs ? @"iq3_xxs" : @"iq3_s";
+    NSString * entry = [NSString stringWithFormat:@"kernel_mul_mv_mma_%@_f32_nt%d_rt1", type, nt];
     id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
     auto state = [dev newComputePipelineStateWithFunction:fn error:&error];
     if (!state || state.threadExecutionWidth != 32 || state.maxTotalThreadsPerThreadgroup < 32 * mmaNSG) {
-        throw std::runtime_error("Cannot reproduce eight SIMD groups for IQ3_XXS MMA");
+        throw std::runtime_error("Cannot reproduce eight SIMD groups for IQ3 MMA");
     }
     return state;
 }
@@ -134,7 +136,8 @@ struct Problem {
     double measure(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state, int rows,
                    Dispatch mode = Dispatch::single, int nt = 4) {
         const bool mma = mode == Dispatch::mma;
-        if (mma && (!Layout<Block>::xxs || k != 6656 || m != 19968)) {
+        if (mma && !(k == 6656 && m == 19968) &&
+            !(!Layout<Block>::xxs && k == 19968 && m == 6656)) {
             throw std::runtime_error("Unexpected MMA shape or type");
         }
         const int count = mode == Dispatch::grid || mode == Dispatch::fused || mma ? 2 : 1;
@@ -304,7 +307,7 @@ static bool run_pairs(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * s
 // Keep the old grid path as an untimed check on the shared implementation.
 // MMA is the sole timing baseline and bitwise acceptance reference.
 static bool compare_mma(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source, NSString * path) {
-    auto mma = mma_pipeline(dev, mma_library(dev, path), 4);
+    auto mma = mma_pipeline<block_iq3_xxs>(dev, mma_library(dev, path), 4);
     auto shared = pipeline<block_iq3_xxs>(dev, aozora_pair_source(source, true), 4);
     auto grid = pipeline<block_iq3_xxs>(dev, source, 4);
     Problem<block_iq3_xxs> p(dev, 6656, 19968, 2);
@@ -363,17 +366,16 @@ static bool compare_mma(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString *
     return exact;
 }
 
-static bool compare_tiles(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * path) {
-    auto library = mma_library(dev, path);
+template<typename Block>
+static bool compare_tiles(id<MTLDevice> dev, id<MTLCommandQueue> queue, id<MTLLibrary> library, int k, int m) {
     constexpr int tiles[] = {4, 2, 1};
     Pipelines states;
-    for (int i = 0; i < 3; ++i) { states[i] = mma_pipeline(dev, library, tiles[i]); }
-    Problem<block_iq3_xxs> p(dev, 6656, 19968, 2);
+    for (int i = 0; i < 3; ++i) { states[i] = mma_pipeline<Block>(dev, library, tiles[i]); }
+    Problem<Block> p(dev, k, m, 2);
     std::mt19937 rng(6656);
     std::array<std::vector<float>, 3> outputs;
     auto * out = static_cast<float *>(p.output.contents);
     bool exact = true;
-    std::puts("input,pass,order,nt4_us,nt2_us,nt1_us,nt2_different_f32,nt1_different_f32");
     for (int pair = 0; pair < 3; ++pair) {
         auto * x = static_cast<float *>(p.input.contents);
         for (int j = 0; j < 2*p.k; ++j) { x[j] = (int(rng() % 65536) - 32768) / 32768.f; }
@@ -405,6 +407,7 @@ static bool compare_tiles(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString
                     }
                 }
                 if (pass < 0) { continue; }
+                if constexpr (!Layout<Block>::xxs) { std::printf("%d,%d,", k, m); }
                 std::printf("%d,%d,%d%d%d,%.6f,%.6f,%.6f,%d,%d\n", pair+1, pass+1,
                             tiles[order[0]], tiles[order[1]], tiles[order[2]],
                             us[0], us[1], us[2], different[1], different[2]);
@@ -421,16 +424,25 @@ int main(int argc, char ** argv) {
             const bool paired = argc == 3 && std::strcmp(argv[2], "--pair") == 0;
             const bool mma = argc == 3 && std::strcmp(argv[2], "--pair-mma") == 0;
             const bool tiles = argc == 3 && std::strcmp(argv[2], "--mma-tiles") == 0;
-            if (argc != 2 && !xxs && !paired && !mma && !tiles) { throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles]"); }
+            const bool tilesS = argc == 3 && std::strcmp(argv[2], "--mma-tiles-s") == 0;
+            if (argc != 2 && !xxs && !paired && !mma && !tiles && !tilesS) {
+                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s]");
+            }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
             if (!source) { throw std::runtime_error("Cannot read generated mul_mv source"); }
-            if (mma || tiles) {
+            if (mma || tiles || tilesS) {
                 NSString * path = [@(argv[1]).stringByDeletingPathExtension stringByAppendingString:@"_mma.metal"];
-                if (tiles) { return compare_tiles(dev, queue, path) ? 0 : 1; }
-                return compare_mma(dev, queue, source, path) ? 0 : 1;
+                if (mma) { return compare_mma(dev, queue, source, path) ? 0 : 1; }
+                auto library = mma_library(dev, path);
+                if (tilesS) { std::printf("columns,rows,"); }
+                std::puts("input,pass,order,nt4_us,nt2_us,nt1_us,nt2_different_f32,nt1_different_f32");
+                if (tiles) { return compare_tiles<block_iq3_xxs>(dev, queue, library, 6656, 19968) ? 0 : 1; }
+                bool ok = compare_tiles<block_iq3_s>(dev, queue, library, 6656, 19968);
+                ok &= compare_tiles<block_iq3_s>(dev, queue, library, 19968, 6656);
+                return ok ? 0 : 1;
             }
             if (paired) {
                 std::puts("type,columns,rows,mode,samples,median_gpu_us,median_saved_percent,mismatched_vectors");
