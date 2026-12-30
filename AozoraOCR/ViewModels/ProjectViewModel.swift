@@ -252,7 +252,7 @@ final class ProjectViewModel: ObservableObject {
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 var reconstruction: ParagraphReconstruction?
                 var reconstructionError: Error?
-                if let result = response.result, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed,
+                if let result = response.result, result.illustrations?.isEmpty != false, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed,
                    (project.pages[i].pageTypeOverride ?? project.pages[i].suggestedPageType ?? result.pageType) == .body {
                     var candidate = project.pages[i]; candidate.result = result; candidate.result?.pageType = .body
                     let input = candidate
@@ -270,8 +270,17 @@ final class ProjectViewModel: ObservableObject {
                     updated.pageType = result.pageType
                     updated.runningHeaders.removeAll { decisions.contains($0) }
                     if let number = updated.pageNumber, decisions.contains(number) { updated.pageNumber = nil }
+                    // Automatic illustration detection must never erase existing text or corrections.
+                    let preserveText = project.pages[i].isProofread || project.pages[i].reviewConfirmed ||
+                        (result.pageType == .illustration && result.blocks.isEmpty && old?.blocks.isEmpty == false)
+                    if preserveText, let old {
+                        updated.blocks = old.blocks
+                        updated.continuesFromPreviousPage = old.continuesFromPreviousPage
+                        updated.continuesToNextPage = old.continuesToNextPage
+                    }
+                    project.pages[i].registerIllustrations(from: result)
                     project.pages[i].result = updated
-                    project.pages[i].isProofread = false
+                    project.pages[i].isProofread = preserveText
                     project.pages[i].heldTexts = manualHeld
                     project.pages[i].reviewReasons.removeAll { $0 == "model" || $0 == "response" }
                 }
@@ -312,7 +321,7 @@ final class ProjectViewModel: ObservableObject {
     /// Reprocess only unedited, unconfirmed results. Snapshot checks prevent delayed writes over edits.
     func reconstructExisting(selectedOnly: Bool) {
         guard !isBusy else { return }
-        let ids = project.pages.filter { $0.result != nil && ($0.pageTypeOverride ?? $0.suggestedPageType ?? $0.result?.pageType) == .body && !$0.isProofread && !$0.reviewConfirmed && $0.status != .excluded && (!selectedOnly || $0.id == selectedID) }.map(\.id)
+        let ids = project.pages.filter { $0.illustrations.isEmpty && $0.result != nil && ($0.pageTypeOverride ?? $0.suggestedPageType ?? $0.result?.pageType) == .body && !$0.isProofread && !$0.reviewConfirmed && $0.status != .excluded && (!selectedOnly || $0.id == selectedID) }.map(\.id)
         guard !ids.isEmpty else { error = "対象となる未校正・未確認のOCR結果がありません。"; return }
         let projectID = project.id
         let worker = reconstruct
@@ -411,6 +420,7 @@ final class ProjectViewModel: ObservableObject {
     }
     func setPageType(_ type: PageType?) {
         guard !isBusy, let i = selectedIndex else { return }
+        if type == .illustration { addIllustration() }
         project.pages[i].pageTypeOverride = type
         project.pages[i].reviewConfirmed = false
         project.pages[i].reviewReasons.removeAll { $0 == "pageType" }
@@ -420,6 +430,45 @@ final class ProjectViewModel: ObservableObject {
         if project.pages[i].result != nil { PageReview.assess(&project.pages) }
         scheduleSave()
     }
+    func addIllustration() {
+        guard !isBusy, let i = selectedIndex else { return }
+        let page = project.pages[i]
+        var state = page.illustrationState ?? IllustrationState()
+        state.isManual = true
+        let item = Illustration.make(page: page)
+        if !state.items.contains(where: { $0.rect == item.rect && $0.sourceCrop == item.sourceCrop && $0.rotation == item.rotation && $0.deskewAngle == item.deskewAngle }) {
+            state.items.append(item)
+        }
+        project.pages[i].illustrationState = state
+        illustrationChanged(at: i)
+    }
+    func updateIllustration(_ item: Illustration) {
+        guard !isBusy, Illustration.valid(item.rect), item.beforeBlock >= 0,
+              let i = selectedIndex, let j = project.pages[i].illustrationState?.items.firstIndex(where: { $0.id == item.id }) else { return }
+        project.pages[i].illustrationState?.items[j] = item
+        project.pages[i].illustrationState?.isManual = true
+        illustrationChanged(at: i)
+    }
+    func removeIllustration(_ id: UUID) {
+        guard !isBusy, let i = selectedIndex else { return }
+        project.pages[i].illustrationState?.items.removeAll { $0.id == id }
+        project.pages[i].illustrationState?.isManual = true
+        illustrationChanged(at: i)
+    }
+    func moveIllustration(_ id: UUID, by offset: Int) {
+        guard !isBusy, let i = selectedIndex, let j = project.pages[i].illustrationState?.items.firstIndex(where: { $0.id == id }),
+              let count = project.pages[i].illustrationState?.items.count, (0..<count).contains(j + offset) else { return }
+        project.pages[i].illustrationState?.items.swapAt(j, j + offset)
+        project.pages[i].illustrationState?.isManual = true
+        illustrationChanged(at: i)
+    }
+    private func illustrationChanged(at index: Int) {
+        project.pages[index].reviewConfirmed = false
+        project.pages[index].reviewReasons.removeAll { $0 == "illustration" }
+        project.pages[index].needsReview = !project.pages[index].reviewReasons.isEmpty
+        scheduleSave()
+    }
+
     func classifyCandidate(_ text: String, as disposition: String) {
         guard let i = selectedIndex else { return }
         project.pages[i].result?.runningHeaders.removeAll { $0 == text }
@@ -440,7 +489,7 @@ final class ProjectViewModel: ObservableObject {
         scheduleSave()
     }
     func splitSelected() {
-        guard let i = selectedIndex, project.pages[i].side == .single else { return }
+        guard !isBusy, let i = selectedIndex, project.pages[i].side == .single, project.pages[i].result == nil, project.pages[i].illustrations.isEmpty else { return }
         var right = project.pages[i]
         var left = right
         right.side = .right; right.crop = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
@@ -454,7 +503,7 @@ final class ProjectViewModel: ObservableObject {
     func mergeSelected() {
         guard let i = selectedIndex, project.pages[i].side != .single else { return }
         let other = project.pages.indices.first { $0 != i && project.pages[$0].sourceURL == project.pages[i].sourceURL && project.pages[$0].side != .single }
-        guard let other, project.pages[i].result == nil, project.pages[other].result == nil else { return }
+        guard let other, project.pages[i].result == nil, project.pages[other].result == nil, project.pages[i].illustrations.isEmpty, project.pages[other].illustrations.isEmpty else { return }
         project.pages[i].side = .single; project.pages[i].crop = CGRect(x: 0, y: 0, width: 1, height: 1)
         project.pages.remove(at: other)
         for n in project.pages.indices { project.pages[n].order = n }

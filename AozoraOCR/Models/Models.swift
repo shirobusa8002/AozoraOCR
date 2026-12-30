@@ -43,7 +43,7 @@ struct OCRSettings: Codable, Equatable, Sendable {
     var maxImageDimension: Int = 2560
     var timeout: Double = 300
     var retries: Int = 2
-    var promptVersion: String = "1"
+    var promptVersion: String = "2"
     init() {}
     enum CodingKeys: String, CodingKey {
         case backend, endpoint, model, temperature, maxTokens, maxImageDimension, timeout, retries, promptVersion

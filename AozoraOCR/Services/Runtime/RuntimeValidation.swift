@@ -26,7 +26,7 @@ struct RuntimeEnvironment: Codable, Equatable, Sendable {
     }
 }
 struct RuntimeValidationContext: Codable, Equatable, Sendable {
-    static let procedureVersion = "2"
+    static let procedureVersion = "3"
     let runtimeFingerprint: String
     let modelSHA256: String
     let projectorSHA256: String
@@ -40,7 +40,7 @@ struct RuntimeValidationContext: Codable, Equatable, Sendable {
     }
     static func make(manifest: RuntimeManifest, model: URL, projector: URL, settings: OCRSettings, fixturesFingerprint: String) throws -> Self {
         // Transport addresses and user-facing external model IDs do not change embedded inference.
-        var normalized = settings; normalized.backend = .embedded; normalized.endpoint = ""; normalized.model = InferenceConnection.modelAlias
+        var normalized = settings; normalized.backend = .embedded; normalized.endpoint = ""; normalized.model = InferenceConnection.modelAlias; normalized.promptVersion = OCRSettings().promptVersion
         return try Self(runtimeFingerprint: fingerprint(manifest), modelSHA256: RuntimeManifest.sha256(model),
                         projectorSHA256: RuntimeManifest.sha256(projector), settingsFingerprint: fingerprint(normalized),
                         fixturesFingerprint: fixturesFingerprint, environment: .current, procedureVersion: procedureVersion)
