@@ -8,12 +8,28 @@ struct Compare {
         let arguments = CommandLine.arguments
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        if arguments.count == 3 && arguments[1] == "--inspect-corpus" {
+        var settings = OCRSettings()
+        settings.model = InferenceConnection.modelAlias
+        settings.retries = 0
+        if arguments.count == 3 && ["--inspect-corpus", "--inspect-inputs"].contains(arguments[1]) {
             do {
                 let directory = URL(fileURLWithPath: arguments[2], isDirectory: true)
                 let corpus = try RuntimeRegressionCorpus.load(directory: directory)
-                let inspection = try CorpusInspection(corpus)
-                try FileHandle.standardOutput.write(contentsOf: encoder.encode(inspection) + Data([10]))
+                let output: Data
+                if arguments[1] == "--inspect-inputs" {
+                    struct Fingerprint: Encodable {
+                        let page: Int
+                        let bodySHA256, sortedBodySHA256: String
+                    }
+                    let fingerprints = try corpus.fixtures.enumerated().map { index, fixture in
+                        let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
+                        return Fingerprint(page: index + 1, bodySHA256: page.digest, sortedBodySHA256: page.sortedDigest)
+                    }
+                    output = try encoder.encode(fingerprints)
+                } else {
+                    output = try encoder.encode(CorpusInspection(corpus))
+                }
+                try FileHandle.standardOutput.write(contentsOf: output + Data([10]))
                 return
             } catch {
                 FileHandle.standardError.write(Data("Failed to inspect corpus. Check references and images.\n".utf8))
@@ -24,7 +40,7 @@ struct Compare {
               let experiment = Experiment(rawValue: arguments.count == 6 ? arguments[5] : ""),
               arguments.count == 5 || experiment != .standard,
               let rounds = Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine --inspect-corpus corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
@@ -40,9 +56,6 @@ struct Compare {
             let manifest = try RuntimeManifest.load(from: runtime)
             try manifest.verifyFiles(in: runtime)
             guard manifest.commit == RuntimeManifest.bundledCommit else { throw OCRClientError.invalidResponse }
-            var settings = OCRSettings()
-            settings.model = InferenceConnection.modelAlias
-            settings.retries = 0
             let corpus = try RuntimeRegressionCorpus.load(directory: directory)
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
