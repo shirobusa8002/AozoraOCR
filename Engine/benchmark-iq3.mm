@@ -424,6 +424,52 @@ static bool compare_tiles(id<MTLDevice> dev, id<MTLCommandQueue> queue, id<MTLLi
     return exact;
 }
 
+static bool compare_fixed(id<MTLDevice> dev, id<MTLCommandQueue> queue, id<MTLLibrary> library, int k, int m) {
+    Problem<block_iq3_s> p(dev, k, m, 2);
+    const std::array<id<MTLComputePipelineState>, 2> states = {
+        mma_pipeline<block_iq3_s>(dev, library, 4),
+        mma_pipeline<block_iq3_s>(dev, library, 4, k, m)
+    };
+    auto launch = [&](int i) { return p.measure(queue, states[i], 4, Dispatch::mma); };
+    std::mt19937 rng(6656);
+    std::array<std::vector<float>, 2> outputs;
+    auto * out = static_cast<float *>(p.output.contents);
+    bool exact = true;
+    for (int pair = 0; pair < 3; ++pair) {
+        auto * x = static_cast<float *>(p.input.contents);
+        for (int j = 0; j < 2*k; ++j) { x[j] = (int(rng() % 65536) - 32768) / 32768.f; }
+        for (int i = 0; i < 2; ++i) {
+            launch(i);
+            if (!std::all_of(out, out+2*m, [](float f) { return std::isfinite(f); }) ||
+                std::equal(out, out+m, out+m)) {
+                throw std::runtime_error("Invalid fixed-shape comparison output");
+            }
+            outputs[i].assign(out, out+2*m);
+        }
+        int different = 0;
+        for (int j = 0; j < 2*m; ++j) {
+            different += std::memcmp(&outputs[0][j], &outputs[1][j], sizeof(float)) != 0;
+        }
+        exact &= different == 0;
+        for (int pass = -18; pass < 36; ++pass) {
+            @autoreleasepool {
+                const int first = (pass + 18 + pair) % 2;
+                double us[2]{};
+                for (int i : {first, 1-first}) {
+                    us[i] = launch(i);
+                    if (std::memcmp(outputs[i].data(), out, p.output.length)) {
+                        throw std::runtime_error("Unstable fixed-shape comparison output");
+                    }
+                }
+                if (pass < 0) { continue; }
+                std::printf("%d,%d,%d,%d,%s,%.6f,%.6f,%d\n", k, m, pair+1, pass+1,
+                            first ? "fixed" : "stock", us[0], us[1], different);
+            }
+        }
+    }
+    return exact;
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
@@ -432,18 +478,25 @@ int main(int argc, char ** argv) {
             const bool mma = argc == 3 && std::strcmp(argv[2], "--pair-mma") == 0;
             const bool tiles = argc == 3 && std::strcmp(argv[2], "--mma-tiles") == 0;
             const bool tilesS = argc == 3 && std::strcmp(argv[2], "--mma-tiles-s") == 0;
-            if (argc != 2 && !xxs && !paired && !mma && !tiles && !tilesS) {
-                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s]");
+            const bool fixed = argc == 3 && std::strcmp(argv[2], "--mma-fixed-s") == 0;
+            if (argc != 2 && !xxs && !paired && !mma && !tiles && !tilesS && !fixed) {
+                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s]");
             }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
             if (!source) { throw std::runtime_error("Cannot read generated mul_mv source"); }
-            if (mma || tiles || tilesS) {
+            if (mma || tiles || tilesS || fixed) {
                 NSString * path = [@(argv[1]).stringByDeletingPathExtension stringByAppendingString:@"_mma.metal"];
                 if (mma) { return compare_mma(dev, queue, source, path) ? 0 : 1; }
-                auto library = mma_library(dev, path);
+                auto library = mma_library(dev, path, fixed);
+                if (fixed) {
+                    std::puts("columns,rows,input,pass,first,stock_us,fixed_us,different_f32");
+                    bool ok = compare_fixed(dev, queue, library, 6656, 19968);
+                    ok &= compare_fixed(dev, queue, library, 19968, 6656);
+                    return ok ? 0 : 1;
+                }
                 if (tilesS) { std::printf("columns,rows,"); }
                 std::puts("input,pass,order,nt4_us,nt2_us,nt1_us,nt2_different_f32,nt1_different_f32");
                 if (tiles) { return compare_tiles<block_iq3_xxs>(dev, queue, library, 6656, 19968) ? 0 : 1; }
