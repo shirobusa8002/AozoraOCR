@@ -135,6 +135,10 @@ def summarize(rows, rounds, pages):
             require(row["directFirst"] is (cycle % 2 == 1))
         require(row["fixture"] == first["fixture"] and row["bodySHA256"] == first["bodySHA256"])
         require(re.fullmatch("[0-9a-f]{64}", row["bodySHA256"]))
+        if "sortedBodySHA256" in rows[0] or "sortedBodySHA256" in row:
+            require("sortedBodySHA256" in rows[0] and "sortedBodySHA256" in row)
+            require(row["sortedBodySHA256"] == first["sortedBodySHA256"])
+            require(re.fullmatch("[0-9a-f]{64}", row["sortedBodySHA256"]))
         require(("metal" in row["direct"]) == profiled and "metal" not in row["http"])
         for name in backends:
             expected = {dispatch} if (candidate or controlled) and name == route else set()

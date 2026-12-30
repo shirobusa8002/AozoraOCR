@@ -36,6 +36,17 @@ class SummaryTests(unittest.TestCase):
                 rows[2] = dict(rows[2], **{key: replacement})
                 summarize(rows, 3, 2)
 
+    def test_sorted_digest_never_replaces_byte_identity(self):
+        for row in self.rows:
+            row["sortedBodySHA256"] = "a" * 64
+        self.assertTrue(summarize(self.rows, 3, 2)["equivalent"])
+        for key in ("bodySHA256", "sortedBodySHA256"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                summarize(self.rows[:-1] + [dict(self.rows[-1], **{key: "c" * 64})], 3, 2)
+        del self.rows[0]["sortedBodySHA256"]
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+
     def test_wrong_and_changed_are_independent(self):
         self.rows[1]["direct"]["accepted"] = False
         result = summarize(self.rows, 3, 2)
