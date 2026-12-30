@@ -162,6 +162,28 @@ actor LocalInferenceEngine {
         shutdown = task
         await task.value
     }
+    /// A nil port is used by the standalone comparison worker, which has no listener.
+    static func launchArguments(model: URL, projector: URL, manifest: RuntimeManifest?, port: UInt16?) throws -> [String] {
+        var arguments = ["--model", model.path, "--mmproj", projector.path]
+        if let port { arguments += ["--host", "127.0.0.1", "--port", String(port)] }
+        arguments += ["--alias", InferenceConnection.modelAlias,
+                      "--ctx-size", "8192", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "128",
+                      "--jinja", "--reasoning-effort", "low", "--no-webui"]
+        #if arch(arm64)
+        arguments += ["--n-gpu-layers", "99"]
+        #else
+        arguments += ["--n-gpu-layers", "0", "--no-mmproj-offload"]
+        #endif
+        if manifest?.supportedOptions?.contains("--prompt-hints") ?? (manifest == nil || manifest?.commit == RuntimeManifest.bundledCommit) {
+            arguments += ["--prompt-hints", "off"]
+        }
+        if let supported = manifest?.supportedOptions {
+            let missing = arguments.filter { $0.hasPrefix("--") && !supported.contains($0) }
+            guard missing.isEmpty else { throw LocalInferenceError.startup("この版が対応していない起動設定: \(missing.joined(separator: ", "))") }
+        }
+        return arguments
+    }
+
     private func launch(config: LocalModelConfiguration, id: UUID) async throws -> InferenceConnection {
         do {
             let urls = try config.resolve()
@@ -184,24 +206,8 @@ actor LocalInferenceEngine {
                 let port = try Self.availablePort()
                 let token = UUID().uuidString + UUID().uuidString
                 let result = InferenceConnection(endpoint: "http://127.0.0.1:\(port)", token: token)
-                var arguments = ["--model", urls.model.path, "--mmproj", urls.projector.path,
-                                 "--host", "127.0.0.1", "--port", String(port), "--alias", InferenceConnection.modelAlias,
-                                 "--ctx-size", "8192", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "128",
-                                 "--jinja", "--reasoning-effort", "low", "--no-webui"]
-                #if arch(arm64)
-                arguments += ["--n-gpu-layers", "99"]
-                #else
-                arguments += ["--n-gpu-layers", "0", "--no-mmproj-offload"]
-                #endif
-                if let manifest = try? RuntimeManifest.load(from: directory) {
-                    if manifest.supportedOptions?.contains("--prompt-hints") ?? (manifest.commit == RuntimeManifest.bundledCommit) {
-                        arguments += ["--prompt-hints", "off"]
-                    }
-                    if let supported = manifest.supportedOptions {
-                        let missing = arguments.filter { $0.hasPrefix("--") && !supported.contains($0) }
-                        guard missing.isEmpty else { throw LocalInferenceError.startup("この版が対応していない起動設定: \(missing.joined(separator: ", "))") }
-                    }
-                } else { arguments += ["--prompt-hints", "off"] }
+                let arguments = try Self.launchArguments(model: urls.model, projector: urls.projector,
+                                                         manifest: try? RuntimeManifest.load(from: directory), port: port)
                 let process = try InferenceProcess(supervisor: supervisor, server: server, arguments: arguments, token: token,
                                                    urls: [urls.model, urls.projector], logURL: logDirectory?.appendingPathComponent("inference.log"))
                 runtime = process

@@ -36,6 +36,19 @@ private actor ProbeCounter {
     }
 }
 struct LocalInferenceTests {
+    @Test func comparisonWorkerUsesTheSameModelArgumentsWithoutAListener() throws {
+        let model = URL(fileURLWithPath: "/tmp/model.gguf")
+        let projector = URL(fileURLWithPath: "/tmp/mmproj.gguf")
+        let worker = try LocalInferenceEngine.launchArguments(model: model, projector: projector, manifest: nil, port: nil)
+        var server = try LocalInferenceEngine.launchArguments(model: model, projector: projector, manifest: nil, port: 12345)
+        #expect(Array(server[4..<8]) == ["--host", "127.0.0.1", "--port", "12345"])
+        server.removeSubrange(4..<8)
+        #expect(worker == server)
+        #expect(!worker.contains("--port"))
+        #expect(!worker.contains("--host"))
+        #expect(!worker.contains("--reasoning-budget"))
+    }
+
     @Test func oldSettingsRemainExternalAndNewSettingsAreEmbedded() throws {
         let data = Data("{\"endpoint\":\"http://localhost:1234\",\"model\":\"existing\",\"maxTokens\":2048}".utf8)
         let old = try JSONDecoder().decode(OCRSettings.self, from: data)
