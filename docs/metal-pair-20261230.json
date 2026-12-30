@@ -1,0 +1,95 @@
+{
+  "accepted": [
+    true,
+    false
+  ],
+  "bodySHA256": [
+    "c9515a483a8834951ff0021b3c99b19d90f467be2e99a2c270b12bab806037cc",
+    "14fb7363055cab8ace404f4b4165fd522b4de7ff27ab9f0109acb49f23b88ee9"
+  ],
+  "generatedTokens": [
+    331,
+    228
+  ],
+  "pairedDecodes": 225,
+  "profile": {
+    "both": {
+      "afterTokens": 8,
+      "invalidTimestamps": 0,
+      "samples": 3,
+      "groups": [
+        {"calls": 104, "functions": ["kernel_flash_attn_ext_vec_f16_dk128_dv128_q1_ne4", "kernel_flash_attn_ext_vec_reduce"], "gpuMS": 7.677916553802788, "lhs": [128, 1, 32, 2], "matrixBytes": 0, "nodes": 1, "op": "FLASH_ATTN_EXT", "rhs": [128, 1536, 2, 2], "sourceType": "f32"},
+        {"calls": 52, "functions": ["kernel_flash_attn_ext_vec_f16_dk128_dv128_q1_ne4", "kernel_flash_attn_ext_vec_reduce"], "gpuMS": 4.099458339624107, "lhs": [128, 1, 32, 2], "matrixBytes": 0, "nodes": 1, "op": "FLASH_ATTN_EXT", "rhs": [128, 1792, 2, 2], "sourceType": "f32"},
+        {"calls": 3, "functions": ["kernel_get_rows_f32"], "gpuMS": 0.007499998901039362, "lhs": [4096, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "GET_ROWS", "rhs": [2, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 6, "functions": ["kernel_get_rows_f32"], "gpuMS": 0.016250036424025893, "lhs": [6656, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "GET_ROWS", "rhs": [2, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_swiglu_f32"], "gpuMS": 1.6624999698251486, "lhs": [19968, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "GLU", "rhs": [19968, 2, 1, 1], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_bin_fuse_f32_f32_f32_4"], "gpuMS": 0.5026253056712449, "lhs": [4096, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "MUL", "rhs": [4096, 2, 1, 1], "sourceType": "f32"},
+        {"calls": 24, "functions": ["kernel_mul_mv_mma_iq2_s_f32_nt4_rt1"], "gpuMS": 16.17500008433126, "lhs": [6656, 19968, 1, 1], "matrixBytes": 42571776, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "iq2_s"},
+        {"calls": 72, "functions": ["kernel_mul_mv_mma_iq3_s_f32_nt4_rt1"], "gpuMS": 10.891291603911668, "lhs": [4096, 6656, 1, 1], "matrixBytes": 11714560, "nodes": 1, "op": "MUL_MAT", "rhs": [4096, 2, 1, 1], "sourceType": "iq3_s"},
+        {"calls": 168, "functions": ["kernel_mul_mv_mma_iq3_s_f32_nt4_rt1"], "gpuMS": 116.81304176454432, "lhs": [6656, 19968, 1, 1], "matrixBytes": 57108480, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "iq3_s"},
+        {"calls": 132, "functions": ["kernel_mul_mv_mma_iq3_s_f32_nt4_rt1"], "gpuMS": 94.3724998505786, "lhs": [19968, 6656, 1, 1], "matrixBytes": 57108480, "nodes": 1, "op": "MUL_MAT", "rhs": [19968, 2, 1, 1], "sourceType": "iq3_s"},
+        {"calls": 12, "functions": ["kernel_mul_mv_mma_iq3_xxs_f32_nt4_rt1"], "gpuMS": 1.778958336217329, "lhs": [4096, 6656, 1, 1], "matrixBytes": 10436608, "nodes": 1, "op": "MUL_MAT", "rhs": [4096, 2, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 156, "functions": ["kernel_mul_mv_mma_iq3_xxs_f32_nt4_rt1"], "gpuMS": 23.295583319850266, "lhs": [6656, 4096, 1, 1], "matrixBytes": 10436608, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 120, "functions": ["kernel_mul_mv_mma_iq3_xxs_f32_nt4_rt1"], "gpuMS": 82.1994167054072, "lhs": [6656, 19968, 1, 1], "matrixBytes": 50878464, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 12, "functions": ["kernel_mul_mv_mma_iq3_xxs_f32_nt4_rt1"], "gpuMS": 8.432541595539078, "lhs": [19968, 6656, 1, 1], "matrixBytes": 50878464, "nodes": 1, "op": "MUL_MAT", "rhs": [19968, 2, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 72, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 10.273708234308288, "lhs": [4096, 6656, 1, 1], "matrixBytes": 15335424, "nodes": 1, "op": "MUL_MAT", "rhs": [4096, 2, 1, 1], "sourceType": "q4_K"},
+        {"calls": 312, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 4.339500155765563, "lhs": [6656, 256, 1, 1], "matrixBytes": 958464, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "q4_K"},
+        {"calls": 156, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 21.34750015102327, "lhs": [6656, 4096, 1, 1], "matrixBytes": 15335424, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "q4_K"},
+        {"calls": 3, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 19.02045836322941, "lhs": [6656, 202048, 1, 1], "matrixBytes": 756467712, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 2, 1, 1], "sourceType": "q4_K"},
+        {"calls": 12, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 7.637041620910168, "lhs": [19968, 6656, 1, 1], "matrixBytes": 74760192, "nodes": 1, "op": "MUL_MAT", "rhs": [19968, 2, 1, 1], "sourceType": "q4_K"},
+        {"calls": 156, "functions": ["kernel_rms_norm_mul_f32_4"], "gpuMS": 0.6661250081378967, "lhs": [128, 2, 2, 1], "matrixBytes": 0, "nodes": 2, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_rms_norm_mul_f32_4"], "gpuMS": 0.5930416518822312, "lhs": [128, 32, 2, 1], "matrixBytes": 0, "nodes": 2, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 3, "functions": ["kernel_rms_norm_f32_4"], "gpuMS": 0.008874951163306832, "lhs": [6656, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 315, "functions": ["kernel_rms_norm_mul_f32_4"], "gpuMS": 1.644458418013528, "lhs": [6656, 2, 1, 1], "matrixBytes": 0, "nodes": 2, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 312, "functions": ["kernel_rms_norm_mul_add_f32_4"], "gpuMS": 3.7891247775405645, "lhs": [6656, 2, 1, 1], "matrixBytes": 0, "nodes": 3, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 117, "functions": ["kernel_rope_norm_f32"], "gpuMS": 0.32000025385059416, "lhs": [128, 2, 2, 1], "matrixBytes": 0, "nodes": 1, "op": "ROPE", "rhs": [2, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 117, "functions": ["kernel_rope_norm_f32"], "gpuMS": 0.3080001624766737, "lhs": [128, 32, 2, 1], "matrixBytes": 0, "nodes": 1, "op": "ROPE", "rhs": [2, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 9, "functions": ["kernel_unary_f32_f32_4"], "gpuMS": 0.11404161341488361, "lhs": [202048, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "SCALE", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 312, "functions": ["kernel_set_rows_f32_i64_f16"], "gpuMS": 1.0320416768081486, "lhs": [256, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "SET_ROWS", "rhs": [2, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_unary_f32_f32_4"], "gpuMS": 0.2793750027194619, "lhs": [4096, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "UNARY", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 3, "functions": ["kernel_unary_f32_f32_4"], "gpuMS": 0.04091666778549552, "lhs": [202048, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "UNARY", "rhs": [0, 0, 0, 0], "sourceType": "f32"}
+      ]
+    },
+    "tail": {
+      "afterTokens": 8,
+      "invalidTimestamps": 0,
+      "samples": 3,
+      "groups": [
+        {"calls": 156, "functions": ["kernel_flash_attn_ext_vec_f16_dk128_dv128_q1_ne4", "kernel_flash_attn_ext_vec_reduce"], "gpuMS": 8.129083144012839, "lhs": [128, 1, 32, 1], "matrixBytes": 0, "nodes": 1, "op": "FLASH_ATTN_EXT", "rhs": [128, 1792, 2, 1], "sourceType": "f32"},
+        {"calls": 3, "functions": ["kernel_get_rows_f32"], "gpuMS": 0.007416674634441733, "lhs": [4096, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "GET_ROWS", "rhs": [1, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 6, "functions": ["kernel_get_rows_f32"], "gpuMS": 0.013958342606201768, "lhs": [6656, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "GET_ROWS", "rhs": [1, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_swiglu_f32"], "gpuMS": 0.6104581989347935, "lhs": [19968, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "GLU", "rhs": [19968, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_bin_fuse_f32_f32_f32_4"], "gpuMS": 0.6406250759027898, "lhs": [4096, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "MUL", "rhs": [4096, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 24, "functions": ["kernel_mul_mv_iq2_s_f32"], "gpuMS": 9.867374901659787, "lhs": [6656, 19968, 1, 1], "matrixBytes": 42571776, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "iq2_s"},
+        {"calls": 72, "functions": ["kernel_mul_mv_iq3_s_f32"], "gpuMS": 8.301041612867266, "lhs": [4096, 6656, 1, 1], "matrixBytes": 11714560, "nodes": 1, "op": "MUL_MAT", "rhs": [4096, 1, 1, 1], "sourceType": "iq3_s"},
+        {"calls": 168, "functions": ["kernel_mul_mv_iq3_s_f32"], "gpuMS": 81.96216655778699, "lhs": [6656, 19968, 1, 1], "matrixBytes": 57108480, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "iq3_s"},
+        {"calls": 132, "functions": ["kernel_mul_mv_iq3_s_f32"], "gpuMS": 65.84745828877203, "lhs": [19968, 6656, 1, 1], "matrixBytes": 57108480, "nodes": 1, "op": "MUL_MAT", "rhs": [19968, 1, 1, 1], "sourceType": "iq3_s"},
+        {"calls": 12, "functions": ["kernel_mul_mv_iq3_xxs_f32"], "gpuMS": 1.187291694805026, "lhs": [4096, 6656, 1, 1], "matrixBytes": 10436608, "nodes": 1, "op": "MUL_MAT", "rhs": [4096, 1, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 156, "functions": ["kernel_mul_mv_iq3_xxs_f32"], "gpuMS": 16.998582985252142, "lhs": [6656, 4096, 1, 1], "matrixBytes": 10436608, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 120, "functions": ["kernel_mul_mv_iq3_xxs_f32"], "gpuMS": 53.60762495547533, "lhs": [6656, 19968, 1, 1], "matrixBytes": 50878464, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 12, "functions": ["kernel_mul_mv_iq3_xxs_f32"], "gpuMS": 5.226166744250804, "lhs": [19968, 6656, 1, 1], "matrixBytes": 50878464, "nodes": 1, "op": "MUL_MAT", "rhs": [19968, 1, 1, 1], "sourceType": "iq3_xxs"},
+        {"calls": 72, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 10.040583147201687, "lhs": [4096, 6656, 1, 1], "matrixBytes": 15335424, "nodes": 1, "op": "MUL_MAT", "rhs": [4096, 1, 1, 1], "sourceType": "q4_K"},
+        {"calls": 312, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 4.691875568823889, "lhs": [6656, 256, 1, 1], "matrixBytes": 958464, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "q4_K"},
+        {"calls": 156, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 21.518999914405867, "lhs": [6656, 4096, 1, 1], "matrixBytes": 15335424, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "q4_K"},
+        {"calls": 3, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 19.069541653152555, "lhs": [6656, 202048, 1, 1], "matrixBytes": 756467712, "nodes": 1, "op": "MUL_MAT", "rhs": [6656, 1, 1, 1], "sourceType": "q4_K"},
+        {"calls": 12, "functions": ["kernel_mul_mv_q4_K_f32"], "gpuMS": 7.49195835669525, "lhs": [19968, 6656, 1, 1], "matrixBytes": 74760192, "nodes": 1, "op": "MUL_MAT", "rhs": [19968, 1, 1, 1], "sourceType": "q4_K"},
+        {"calls": 156, "functions": ["kernel_rms_norm_mul_f32_4"], "gpuMS": 0.8212914399337023, "lhs": [128, 2, 1, 1], "matrixBytes": 0, "nodes": 2, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_rms_norm_mul_f32_4"], "gpuMS": 0.6567084928974509, "lhs": [128, 32, 1, 1], "matrixBytes": 0, "nodes": 2, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 3, "functions": ["kernel_rms_norm_f32_4"], "gpuMS": 0.012083328329026699, "lhs": [6656, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 315, "functions": ["kernel_rms_norm_mul_f32_4"], "gpuMS": 1.5155832224991173, "lhs": [6656, 1, 1, 1], "matrixBytes": 0, "nodes": 2, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 312, "functions": ["kernel_rms_norm_mul_add_f32_4"], "gpuMS": 2.1816250518895686, "lhs": [6656, 1, 1, 1], "matrixBytes": 0, "nodes": 3, "op": "RMS_NORM", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 117, "functions": ["kernel_rope_norm_f32"], "gpuMS": 0.2642085310071707, "lhs": [128, 2, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "ROPE", "rhs": [1, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 117, "functions": ["kernel_rope_norm_f32"], "gpuMS": 0.3380001871846616, "lhs": [128, 32, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "ROPE", "rhs": [1, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 9, "functions": ["kernel_unary_f32_f32_4"], "gpuMS": 0.07416671724058688, "lhs": [202048, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "SCALE", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 312, "functions": ["kernel_set_rows_f32_i64_f16"], "gpuMS": 1.8244164530187845, "lhs": [256, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "SET_ROWS", "rhs": [1, 1, 1, 1], "sourceType": "f32"},
+        {"calls": 156, "functions": ["kernel_unary_f32_f32_4"], "gpuMS": 0.4044169036205858, "lhs": [4096, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "UNARY", "rhs": [0, 0, 0, 0], "sourceType": "f32"},
+        {"calls": 3, "functions": ["kernel_unary_f32_f32_4"], "gpuMS": 0.03179165651090443, "lhs": [202048, 1, 1, 1], "matrixBytes": 0, "nodes": 1, "op": "UNARY", "rhs": [0, 0, 0, 0], "sourceType": "f32"}
+      ]
+    },
+    "tailDecodes": 105
+  },
+  "sameOutput": [
+    true,
+    true
+  ]
+}
