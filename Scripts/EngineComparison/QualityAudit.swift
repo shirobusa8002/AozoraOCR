@@ -99,3 +99,47 @@ struct BoundaryAudit: Encodable {
         correctedFlagsAndImages = export(copy)
     }
 }
+
+// The generated drawing has a 3-point frame and a white gap of at least
+// 17 points before the first interior stroke on an 800 x 1000 canvas.
+import AppKit
+
+struct InkAudit: Encodable {
+    let darkInterior, lostInterior, darkBorder, lostBorder: Int
+
+    init?(source: URL, expected: CGRect, observed: CGRect) throws {
+        guard Illustration.valid(expected), Illustration.valid(observed) else { return nil }
+        let page = OCRPage(sourceURL: source, order: 0)
+        let image = try IllustrationImage.render(page: page, item: .make(page: page))
+        let w = image.width, h = image.height
+        guard w * 5 == h * 4, w <= 4096,
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                 bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0),
+              let buffer = context.data else { return nil }
+        let canvas = CGRect(x: 0, y: 0, width: w, height: h)
+        context.draw(image, in: canvas)
+        let pixels = buffer.assumingMemoryBound(to: UInt8.self)
+        let transform = CGAffineTransform(scaleX: CGFloat(w), y: CGFloat(h))
+        let frame = expected.applying(transform)
+        let inner = frame.insetBy(dx: CGFloat(w) * 4 / 800, dy: CGFloat(h) * 4 / 1000)
+        let outer = frame.insetBy(dx: -CGFloat(w) * 2 / 800, dy: -CGFloat(h) * 2 / 1000)
+        let crop = observed.applying(transform).integral.intersection(canvas)
+        var inside = 0, outside = 0, missed = 0, clipped = 0
+        for y in 0..<h {
+            for x in 0..<w where pixels[y*w+x] < 128 {
+                let p = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                if inner.contains(p) {
+                    inside += 1
+                    if !crop.contains(p) { missed += 1 }
+                } else if outer.contains(p) {
+                    outside += 1
+                    if !crop.contains(p) { clipped += 1 }
+                }
+            }
+        }
+        darkInterior = inside
+        lostInterior = missed
+        darkBorder = outside
+        lostBorder = clipped
+    }
+}
