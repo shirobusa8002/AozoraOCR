@@ -162,9 +162,26 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/metal.jsonl --rounds 1 --p
 
 ```sh
 c++ -std=c++17 Scripts/test_metal_profile.cpp -o .build/test-metal-profile && .build/test-metal-profile
+AOZORA_IQ3_ROWS2=1 .build/test-metal-profile
 Scripts/build_engine_comparison.sh --test
 python3 -B Scripts/test_summarize_engine.py
 ```
+
+### IQ3_Sの行列ベクトル積を比較する
+
+Apple Siliconで専用プロセスをビルドした後、以下を実行します。最初のコマンドは合成データだけを使います。次の2つは実モデルと上記の2ページを使う試験と集計です。
+
+```sh
+Scripts/benchmark_iq3.sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 1 --iq3-rows2 \
+  > .build/ocr-engine/rows2.jsonl
+python3 Scripts/summarize_engine.py .build/ocr-engine/rows2.jsonl --rounds 1 --pages 2
+```
+
+[単体試験](../Engine/benchmark-iq3.mm) はビルド済みのb13743のシェーダーを読み、実測で時間を占めた2形状のIQ3_S行列と3本のfloatベクトルを固定シードで作ります。SIMDグループが担当する行数を4（現行）、2、8と変え、順番を交代しながら各45回計測します。出力CSVの `median_gpu_us` はGPU時間の中央値（マイクロ秒）です。各ベクトルの現行出力を基準とし、ウォームアップを含めて全行をバイト単位で照合します。差があれば終了コード1、ビルド後の試験実行に失敗すると2を返します。
+
+実モデル試験の `--iq3-rows2` は専用プロセスの単一トークン生成時だけ、重み形状が6656 × 19968または19968 × 6656のIQ3_S行列とfloatベクトルの積に [2行の処理](../Engine/iq3-rows.h) を使います。入力評価、画像処理、ほかの形状や型では従来の処理を維持します。指定を外すと全演算が従来の処理に戻ります。1ページでも `iq3Rows2Calls` が0または未記録なら比較は終了コード2で停止します。Metal診断との同時指定はできません。3周以上試すときは比較CLIの第4引数と集計の `--rounds` をそろえます。
 
 ## 挿絵OCRの実モデル試験
 
