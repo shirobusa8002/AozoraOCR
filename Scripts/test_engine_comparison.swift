@@ -42,6 +42,17 @@ import Foundation
         let extra = try reply(encode(result))
         let extraScore = Measurement(extra, fixture: fixture)
         precondition(!extraScore.accepted && !extraScore.illustrationsMatch)
+        precondition(extraScore.illustrationDifferences == [.count])
+        precondition(IllustrationDifference.compare(nil, to: []) == [.missingArray])
+        let original = result.illustrations!
+        var changed = original
+        changed[0].x = 0.01
+        changed[0].beforeBlock = 1
+        changed[0].description = "private description"
+        let differences = IllustrationDifference.compare(changed, to: original)
+        precondition(differences == [.bounds, .beforeBlock, .description])
+        let encoded = try JSONEncoder().encode(differences)
+        precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
     }
 
     // The test executable is also a mock worker. Exercise framing and failure cleanup.

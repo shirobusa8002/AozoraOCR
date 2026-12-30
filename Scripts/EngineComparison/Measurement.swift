@@ -62,6 +62,22 @@ struct Reply: Decodable {
     }
 }
 
+// Keep descriptions out of the report, even when they differ.
+enum IllustrationDifference: String, Encodable {
+    case missingArray, count, bounds, beforeBlock, description
+
+    static func compare(_ actual: [OCRIllustration]?, to expected: [OCRIllustration]) -> [Self] {
+        guard let actual else { return [.missingArray] }
+        guard actual.count == expected.count else { return [.count] }
+        let pairs = zip(actual, expected)
+        var differences: [Self] = []
+        if pairs.contains(where: { $0.rect != $1.rect }) { differences.append(.bounds) }
+        if pairs.contains(where: { $0.beforeBlock != $1.beforeBlock }) { differences.append(.beforeBlock) }
+        if pairs.contains(where: { $0.description != $1.description }) { differences.append(.description) }
+        return differences
+    }
+}
+
 struct Measurement: Encodable {
     let timings: Timings
     let elapsedMS: Double
@@ -70,6 +86,7 @@ struct Measurement: Encodable {
     let imageEncodeMS, grammarMS: Double?
     let imageEncodeCalls, grammarCalls, peakRSSBytes: Int?
     let metric: RuntimePageMetric?
+    let illustrationDifferences: [IllustrationDifference]?
     let continuityMatches, illustrationsMatch, accepted: Bool
 
     init(_ reply: Reply, fixture: RuntimeRegressionCorpus.Fixture) {
@@ -85,6 +102,7 @@ struct Measurement: Encodable {
         guard let result = try? JSONDecoder().decode(OCRResult.self, from: Data(reply.content.utf8)) else {
             metric = nil
             continuityMatches = false
+            illustrationDifferences = nil
             illustrationsMatch = false
             accepted = false
             return
@@ -93,7 +111,9 @@ struct Measurement: Encodable {
         metric = score
         continuityMatches = result.continuesToNextPage == fixture.expected.continuesToNextPage &&
             result.continuesFromPreviousPage == fixture.expected.continuesFromPreviousPage
-        illustrationsMatch = result.illustrations == (fixture.expected.illustrations ?? [])
+        let reference = fixture.expected.illustrations ?? []
+        illustrationDifferences = IllustrationDifference.compare(result.illustrations, to: reference)
+        illustrationsMatch = result.illustrations == reference
         accepted = finishReason == "stop" && illustrationsMatch &&
             RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: score)
     }
