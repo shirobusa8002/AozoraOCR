@@ -1,0 +1,100 @@
+import CryptoKit
+import Foundation
+
+struct FrozenPage {
+    let fixture: RuntimeRegressionCorpus.Fixture
+    let body: Data
+    let digest: String
+    let prepareMS: Double
+
+    init(fixture: RuntimeRegressionCorpus.Fixture, directory: URL, settings: OCRSettings) throws {
+        self.fixture = fixture
+        let page = OCRPage(sourceURL: directory.appendingPathComponent(fixture.image), order: 0)
+        let start = ContinuousClock.now
+        body = try OCRClient.preparePayload(page: page, settings: settings)
+        prepareMS = elapsedMS(since: start)
+        guard !body.contains(10) else { throw OCRClientError.invalidResponse }
+        digest = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+func elapsedMS(since start: ContinuousClock.Instant) -> Double {
+    let parts = start.duration(to: .now).components
+    return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+}
+
+struct Timings: Codable {
+    let prompt_n, predicted_n, cache_n: Int
+    let prompt_ms, predicted_ms: Double
+}
+
+// Not Encodable: response text must never be included in benchmark reports.
+struct Reply: Decodable {
+    let content: String
+    let finish_reason: String
+    let timings: Timings
+    let elapsed_ms: Double
+    var roundTripMS: Double?
+    let image_encode_ms, grammar_ms: Double?
+    let image_encode_calls, grammar_calls, peak_rss_bytes: Int?
+
+    static func http(_ data: Data, elapsed: Double) throws -> Reply {
+        struct Completion: Decodable {
+            struct Choice: Decodable {
+                struct Message: Decodable { let content: String }
+                let message: Message
+                let finish_reason: String
+            }
+            let choices: [Choice]
+            let timings: Timings
+        }
+        let completion = try JSONDecoder().decode(Completion.self, from: data)
+        guard completion.choices.count == 1, let choice = completion.choices.first else {
+            throw OCRClientError.invalidResponse
+        }
+        return Reply(content: choice.message.content, finish_reason: choice.finish_reason,
+                     timings: completion.timings, elapsed_ms: elapsed, image_encode_ms: nil, grammar_ms: nil,
+                     image_encode_calls: nil, grammar_calls: nil, peak_rss_bytes: nil)
+    }
+
+    func matches(_ other: Reply) -> Bool {
+        finish_reason == other.finish_reason && content.utf8.elementsEqual(other.content.utf8)
+    }
+}
+
+struct Measurement: Encodable {
+    let timings: Timings
+    let elapsedMS: Double
+    let handlerMS: Double?
+    let finishReason: String
+    let imageEncodeMS, grammarMS: Double?
+    let imageEncodeCalls, grammarCalls, peakRSSBytes: Int?
+    let metric: RuntimePageMetric?
+    let continuityMatches, illustrationsMatch, accepted: Bool
+
+    init(_ reply: Reply, fixture: RuntimeRegressionCorpus.Fixture) {
+        timings = reply.timings
+        elapsedMS = reply.roundTripMS ?? reply.elapsed_ms
+        handlerMS = reply.roundTripMS == nil ? nil : reply.elapsed_ms
+        finishReason = reply.finish_reason
+        imageEncodeMS = reply.image_encode_ms
+        imageEncodeCalls = reply.image_encode_calls
+        grammarMS = reply.grammar_ms
+        grammarCalls = reply.grammar_calls
+        peakRSSBytes = reply.peak_rss_bytes
+        guard let result = try? JSONDecoder().decode(OCRResult.self, from: Data(reply.content.utf8)) else {
+            metric = nil
+            continuityMatches = false
+            illustrationsMatch = false
+            accepted = false
+            return
+        }
+        let score = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: elapsedMS / 1000)
+        metric = score
+        continuityMatches = result.continuesToNextPage == fixture.expected.continuesToNextPage &&
+            result.continuesFromPreviousPage == fixture.expected.continuesFromPreviousPage
+        illustrationsMatch = result.illustrations == (fixture.expected.illustrations ?? [])
+        accepted = finishReason == "stop" && illustrationsMatch &&
+            RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: score)
+    }
+}
