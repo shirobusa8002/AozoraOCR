@@ -40,8 +40,8 @@ struct Compare {
         guard (5...6).contains(arguments.count),
               let experiment = Experiment(rawValue: arguments.count == 6 ? arguments[5] : ""),
               arguments.count == 5 || experiment != .standard,
-              let rounds = Int(audit ? "1" : arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+              let rounds = audit ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine worker runtime corpus --audit-synthetic\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
@@ -58,6 +58,10 @@ struct Compare {
             try manifest.verifyFiles(in: runtime)
             guard manifest.commit == RuntimeManifest.bundledCommit else { throw OCRClientError.invalidResponse }
             let corpus = try RuntimeRegressionCorpus.load(directory: directory)
+            if audit && corpus.fixtures.map(\.id) != SyntheticAudit.fixtureIDs {
+                FileHandle.standardError.write(Data("Use --extended-comparison to generate the six synthetic pages.\n".utf8))
+                exit(2)
+            }
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 // Diagnostic counts only. Keep the strict RuntimeRegressionCorpus score intact.
@@ -102,8 +103,6 @@ struct BoundaryAudit: Encodable {
 
 // The generated drawing has a 3-point frame and a white gap of at least
 // 17 points before the first interior stroke on an 800 x 1000 canvas.
-import AppKit
-
 struct InkAudit: Encodable {
     let darkInterior, lostInterior, darkBorder, lostBorder: Int
 
@@ -145,6 +144,8 @@ struct InkAudit: Encodable {
 }
 
 struct SyntheticAudit: Encodable {
+    static let fixtureIDs = ["vertical-book-page", "illustration", "continued-start",
+                             "continued-end", "blank", "mixed"]
     let page: Int
     let bodySHA256, sortedBodySHA256: String
     let measurement: Measurement
@@ -153,8 +154,7 @@ struct SyntheticAudit: Encodable {
     let ink: InkAudit?
 
     static func run(pages: [FrozenPage], directory: URL, replies: [Reply]) throws -> [Self] {
-        guard pages.map({ $0.fixture.id }) == ["vertical-book-page", "illustration", "continued-start",
-                "continued-end", "blank", "mixed"], replies.count == pages.count else {
+        guard pages.map({ $0.fixture.id }) == fixtureIDs, replies.count == pages.count else {
             throw OCRClientError.invalidResponse
         }
         let results = try replies.map { try JSONDecoder().decode(OCRResult.self, from: Data($0.content.utf8)) }
