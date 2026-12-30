@@ -96,7 +96,7 @@ static json infer(server_routes & routes, std::string body, bool profile_metal, 
     return reply;
 }
 
-static int serve(common_params & params, bool grouped) {
+static int serve(common_params & params, bool grouped, bool profile_pair) {
     const char * flag = std::getenv("AOZORA_PROFILE_METAL");
     const bool profile_metal = flag && std::string(flag) == "1";
     server_context context;
@@ -135,7 +135,7 @@ static int serve(common_params & params, bool grouped) {
                 std::string second;
                 if (!std::getline(std::cin, second)) { throw std::invalid_argument("Missing second page"); }
                 validate_request(second);
-                ocr_profile::metal.paired_decodes = 0;
+                ocr_profile::metal.reset(false, profile_pair);
                 // Independent requests use separate server slots. Publish in book order.
                 auto other = std::async(std::launch::async, [&routes, page = std::move(second)]() mutable {
                     return infer(routes, std::move(page), false, true);
@@ -143,6 +143,10 @@ static int serve(common_params & params, bool grouped) {
                 publish(infer(routes, std::move(body), false, true));
                 auto last = other.get();
                 last["pairedDecodes"] = ocr_profile::metal.paired_decodes.load();
+                if (profile_pair) {
+                    last["pairProfile"] = {{"both", metal_report()}, {"tail", metal_report(true)},
+                                           {"tailDecodes", ocr_profile::metal.tail_decodes.load()}};
+                }
                 last["peak_rss_bytes"] = peak_rss_bytes();
                 publish(std::move(last));
                 continue;
@@ -176,7 +180,8 @@ int main(int argc, char ** argv) {
     }
     const char * mode = std::getenv("AOZORA_PAGE_PAIR");
     const bool grouped = mode && std::string(mode) == "groups";
-    if (grouped || (mode && std::string(mode) == "1")) {
+    const bool profile_pair = mode && std::string(mode) == "profile";
+    if (grouped || profile_pair || (mode && std::string(mode) == "1")) {
         if (params.n_ctx != 8192 || params.kv_unified || !params.cont_batching ||
             std::getenv("AOZORA_PROFILE_METAL") || std::getenv("AOZORA_IQ3_ROWS2")) { return 2; }
         params.n_parallel = 2;
@@ -184,7 +189,7 @@ int main(int argc, char ** argv) {
     }
     llama_backend_init();
     llama_numa_init(params.numa);
-    const int status = serve(params, grouped);
+    const int status = serve(params, grouped, profile_pair);
     llama_backend_free();
     return status;
 }
