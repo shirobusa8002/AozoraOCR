@@ -95,7 +95,7 @@ static json infer(server_routes & routes, std::string body, bool profile_metal, 
     return reply;
 }
 
-static int serve(common_params & params) {
+static int serve(common_params & params, bool grouped) {
     const char * flag = std::getenv("AOZORA_PROFILE_METAL");
     const bool profile_metal = flag && std::string(flag) == "1";
     server_context context;
@@ -112,13 +112,25 @@ static int serve(common_params & params) {
     std::thread loop([&] { context.start_loop(); });
     int status = 0;
     try {
-        const json ready = {{"revision", llama_commit()}, {"load_ms", milliseconds(start)},
+        json ready = {{"revision", llama_commit()}, {"load_ms", milliseconds(start)},
                             {"peak_rss_bytes", peak_rss_bytes()}};
+        if (grouped) { ready["groupProtocol"] = 1; }
         std::cout << ready.dump() << std::endl;
+        int page = 0;
+        auto publish = [&](json reply) {
+            if (grouped) { reply["pageIndex"] = page++; }
+            std::cout << reply.dump() << std::endl;
+        };
         std::string body;
         while (std::getline(std::cin, body)) {
+            bool two = params.n_parallel == 2;
+            if (grouped) {
+                if (body != "1" && body != "2") { throw std::invalid_argument("Invalid group size"); }
+                two = body == "2";
+                if (!std::getline(std::cin, body)) { throw std::invalid_argument("Missing first page"); }
+            }
             validate_request(body);
-            if (params.n_parallel == 2) {
+            if (two) {
                 std::string second;
                 if (!std::getline(std::cin, second)) { throw std::invalid_argument("Missing second page"); }
                 validate_request(second);
@@ -127,14 +139,14 @@ static int serve(common_params & params) {
                 auto other = std::async(std::launch::async, [&routes, page = std::move(second)]() mutable {
                     return infer(routes, std::move(page), false, true);
                 });
-                std::cout << infer(routes, std::move(body), false, true).dump() << std::endl;
+                publish(infer(routes, std::move(body), false, true));
                 auto last = other.get();
                 last["pairedDecodes"] = ocr_profile::metal.paired_decodes.load();
                 last["peak_rss_bytes"] = peak_rss_bytes();
-                std::cout << last.dump() << std::endl;
+                publish(std::move(last));
                 continue;
             }
-            std::cout << infer(routes, std::move(body), profile_metal).dump() << std::endl;
+            publish(infer(routes, std::move(body), profile_metal));
         }
         if (!std::cin.eof()) {
             status = 4;
@@ -162,7 +174,8 @@ int main(int argc, char ** argv) {
         return 2;
     }
     const char * mode = std::getenv("AOZORA_PAGE_PAIR");
-    if (mode && std::string(mode) == "1") {
+    const bool grouped = mode && std::string(mode) == "groups";
+    if (grouped || (mode && std::string(mode) == "1")) {
         if (params.n_ctx != 8192 || params.kv_unified || !params.cont_batching ||
             std::getenv("AOZORA_PROFILE_METAL") || std::getenv("AOZORA_IQ3_ROWS2")) { return 2; }
         params.n_parallel = 2;
@@ -170,7 +183,7 @@ int main(int argc, char ** argv) {
     }
     llama_backend_init();
     llama_numa_init(params.numa);
-    const int status = serve(params);
+    const int status = serve(params, grouped);
     llama_backend_free();
     return status;
 }
