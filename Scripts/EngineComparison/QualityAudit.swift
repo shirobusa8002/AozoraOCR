@@ -49,3 +49,53 @@ struct TextAudit: Encodable {
         detectedImages = result.illustrations?.count
     }
 }
+
+// Compare actual output with separate page exports, preserving image IDs.
+// Restrict this check to adjacent single-paragraph pages with a known boundary.
+struct BoundaryAudit: Encodable {
+    struct Output: Encodable {
+        let txtJoined, markdownJoined: Bool?
+        init(_ pages: [OCRPage]) {
+            func joined(_ format: ExportFormat, separator: String) -> Bool? {
+                func render(_ pages: [OCRPage]) -> String {
+                    TextExporter.render(project: BookProject(pages: pages), format: format)
+                }
+                let left = render([pages[0]]), right = render([pages[1]])
+                guard left.hasSuffix("\n"), !right.isEmpty else { return nil }
+                let both = render(pages), prefix = String(left.dropLast())
+                if both == prefix + right { return true }
+                if both == prefix + separator + right { return false }
+                return nil
+            }
+            txtJoined = joined(.aozora, separator: "\n")
+            markdownJoined = joined(.markdown, separator: "\n\n")
+        }
+    }
+    let reference, observed, correctedFlags, correctedFlagsAndImages: Output
+    let outgoing, incoming: Bool
+
+    init?(expected: [OCRResult], actual: [OCRResult], sources: [URL]) {
+        guard expected.count == 2, actual.count == 2, sources.count == 2,
+              expected.allSatisfy({ $0.blocks.map(\.type) == [.paragraph] }),
+              expected[0].continuesToNextPage == expected[1].continuesFromPreviousPage else { return nil }
+        func export(_ pair: [OCRResult]) -> Output {
+            Output(pair.enumerated().map { i, result in
+                var page = OCRPage(sourceURL: sources[i], order: i)
+                page.result = result
+                page.registerIllustrations(from: result)
+                return page
+            })
+        }
+        reference = export(expected)
+        observed = export(actual)
+        outgoing = actual[0].continuesToNextPage
+        incoming = actual[1].continuesFromPreviousPage
+        // Isolate two independent export blockers without editing the OCR result.
+        var copy = actual
+        copy[0].continuesToNextPage = expected[0].continuesToNextPage
+        copy[1].continuesFromPreviousPage = expected[1].continuesFromPreviousPage
+        correctedFlags = export(copy)
+        for i in copy.indices { copy[i].illustrations = expected[i].illustrations }
+        correctedFlagsAndImages = export(copy)
+    }
+}
