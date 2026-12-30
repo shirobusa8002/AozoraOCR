@@ -59,11 +59,16 @@ struct Compare {
             try manifest.verifyFiles(in: runtime)
             guard manifest.commit == RuntimeManifest.bundledCommit else { throw OCRClientError.invalidResponse }
             let corpus = try RuntimeRegressionCorpus.load(directory: directory)
+            if pair && corpus.fixtures.count != 2 {
+                FileHandle.standardError.write(Data("Page-pair comparison requires exactly two fixtures.\n".utf8))
+                exit(2)
+            }
             if audit && corpus.fixtures.map(\.id) != SyntheticAudit.fixtureIDs {
                 FileHandle.standardError.write(Data("Use --extended-comparison to generate the six synthetic pages.\n".utf8))
                 exit(2)
             }
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
+            if pair && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
             if pair { exit(try PagePairTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
