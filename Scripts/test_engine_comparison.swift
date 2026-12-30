@@ -46,6 +46,13 @@ import Foundation
 
     // The test executable is also a mock worker. Exercise framing and failure cleanup.
     static func mockWorker(mode: String) throws {
+        if mode == "/malformed" {
+            signal(SIGTERM, SIG_IGN)
+            print("{}")
+            fflush(stdout)
+            sleep(30)
+            return
+        }
         let revision = mode == "/wrong" ? "wrong" : RuntimeManifest.bundledCommit
         print("{\"revision\":\"\(revision)\"}")
         fflush(stdout)
@@ -75,16 +82,20 @@ import Foundation
         var settings = OCRSettings()
         settings.timeout = 2
         let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
-        for mode in ["/normal", "/wrong", "/eof", "/timeout"] {
+        for mode in ["/normal", "/wrong", "/eof", "/timeout", "/malformed"] {
             let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
                                   manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
                                   settings: settings)
+            let start = ContinuousClock.now
             do {
                 let run = try worker.direct([page, page])
                 precondition(mode == "/normal" && run.replies.count == 2)
             } catch OCRClientError.invalidResponse {
-                precondition(mode != "/normal")
+                precondition(mode != "/normal" && mode != "/malformed")
+            } catch is DecodingError {
+                precondition(mode == "/malformed")
             }
+            precondition(elapsedMS(since: start) < 10_000)
         }
         print("Comparison scoring and worker protocol tests passed")
     }

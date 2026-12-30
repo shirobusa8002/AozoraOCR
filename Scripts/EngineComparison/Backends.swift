@@ -49,11 +49,6 @@ struct Backends {
         process.standardError = FileHandle.nullDevice
         let start = ContinuousClock.now
         try process.run()
-        defer {
-            try? input.fileHandleForWriting.close()
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
-        }
         // Exactly one response per request. Bound both pipe I/O and process teardown.
         func withDeadline<T>(_ action: () throws -> T) rethrows -> T {
             let timeout = DispatchWorkItem {
@@ -62,6 +57,13 @@ struct Backends {
             DispatchQueue.global().asyncAfter(deadline: .now() + settings.timeout, execute: timeout)
             defer { timeout.cancel() }
             return try action()
+        }
+        defer {
+            try? input.fileHandleForWriting.close()
+            if process.isRunning {
+                process.terminate()
+                withDeadline { process.waitUntilExit() }
+            }
         }
         func receive<T: Decodable>(_ type: T.Type) throws -> T {
             var data = Data()
