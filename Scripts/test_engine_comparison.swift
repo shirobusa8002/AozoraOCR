@@ -73,8 +73,15 @@ import Foundation
             if mode == "/timeout" { sleep(30); return }
             if first == nil { first = body }
             precondition(body.utf8.elementsEqual(first!.utf8))
-            let row: [String: Any] = ["content": "{}", "finish_reason": "stop", "elapsed_ms": 36,
+            var row: [String: Any] = ["content": "{}", "finish_reason": "stop", "elapsed_ms": 36,
                                       "timings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(timings))]
+            if mode == "/unexpected" || (getenv("AOZORA_PROFILE_METAL") != nil && mode != "/missing") {
+                let group: [String: Any] = ["op": "MUL_MAT", "sourceType": "iq3_s", "nodes": 1,
+                    "lhs": [6656, 1024, 1, 1], "rhs": [6656, 1, 1, 1], "calls": 3, "gpuMS": 1.5,
+                    "extra": "private data"]
+                row["metal"] = ["afterTokens": 8, "invalidTimestamps": mode == "/invalid" ? 1 : 0,
+                                "groups": mode == "/empty" ? [] : [group]]
+            }
             try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: row) + Data([10]))
         }
     }
@@ -93,16 +100,26 @@ import Foundation
         var settings = OCRSettings()
         settings.timeout = 2
         let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
-        for mode in ["/normal", "/wrong", "/eof", "/timeout", "/malformed"] {
+        let profiled = ["/profile", "/missing", "/invalid", "/empty"]
+        for mode in ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected"] + profiled {
             let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
                                   manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
                                   settings: settings)
             let start = ContinuousClock.now
             do {
-                let run = try worker.direct([page, page])
-                precondition(mode == "/normal" && run.replies.count == 2)
+                let run = try worker.direct([page, page], profileMetal: profiled.contains(mode))
+                precondition(["/normal", "/profile"].contains(mode) && run.replies.count == 2)
+                let report = Measurement(run.replies[0], fixture: fixture)
+                precondition((report.metal != nil) == (mode == "/profile"))
+                if let sample = report.metal {
+                    precondition(sample.groups[0].calls == 3 && sample.groups[0].gpuMS == 1.5)
+                    let encoded = try JSONEncoder().encode(report)
+                    precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
+                }
+            } catch is MetalSampleError {
+                precondition(["/missing", "/invalid", "/empty", "/unexpected"].contains(mode))
             } catch OCRClientError.invalidResponse {
-                precondition(mode != "/normal" && mode != "/malformed")
+                precondition(["/wrong", "/eof", "/timeout"].contains(mode))
             } catch is DecodingError {
                 precondition(mode == "/malformed")
             }
