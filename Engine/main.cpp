@@ -5,8 +5,10 @@
 #include "common.h"
 #include "server-context.h"
 #include "profile.h"
+#include "metal-profile.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <sys/resource.h>
@@ -40,11 +42,26 @@ static void validate_request(const std::string & body) {
     }
 }
 
-static json infer(server_routes & routes, std::string body) {
+static json metal_report() {
+    const auto sample = ocr_profile::metal.snapshot();
+    json groups = json::array();
+    for (const auto & [key, total] : sample.groups) {
+        const auto & [op, type, lhs, rhs, nodes] = key;
+        groups.push_back({{"op", op}, {"sourceType", type},
+                          {"lhs", json::array({lhs[0], lhs[1], lhs[2], lhs[3]})},
+                          {"rhs", json::array({rhs[0], rhs[1], rhs[2], rhs[3]})},
+                          {"nodes", nodes}, {"calls", total.calls}, {"gpuMS", total.ms}});
+    }
+    return {{"afterTokens", ocr_profile::MetalProfile::after_tokens},
+            {"invalidTimestamps", sample.invalid_timestamps}, {"groups", std::move(groups)}};
+}
+
+static json infer(server_routes & routes, std::string body, bool profile_metal) {
     const std::function<bool()> stop = [] { return false; };
     server_http_req request{{}, {}, "/v1/chat/completions", "", std::move(body), {}, stop};
     ocr_profile::image.reset();
     ocr_profile::grammar.reset();
+    ocr_profile::metal.reset(profile_metal);
     const auto start = Clock::now();
     auto response = routes.post_chat_completions(request);
     const auto elapsed = milliseconds(start);
@@ -55,7 +72,7 @@ static json infer(server_routes & routes, std::string body) {
     response->on_complete();
     const auto & choice = result.at("choices").at(0);
     // Forward only the final JSON, finish reason and measurements.
-    return {{"content", choice.at("message").at("content")},
+    json reply = {{"content", choice.at("message").at("content")},
             {"finish_reason", choice.at("finish_reason")},
             {"timings", result.at("timings")}, {"elapsed_ms", elapsed},
             {"image_encode_ms", ocr_profile::image.ns.load() / 1e6},
@@ -63,9 +80,15 @@ static json infer(server_routes & routes, std::string body) {
             {"grammar_ms", ocr_profile::grammar.ns.load() / 1e6},
             {"grammar_calls", ocr_profile::grammar.calls.load()},
             {"peak_rss_bytes", peak_rss_bytes()}};
+    if (profile_metal) {
+        reply["metal"] = metal_report();
+    }
+    return reply;
 }
 
 static int serve(common_params & params) {
+    const char * flag = std::getenv("AOZORA_PROFILE_METAL");
+    const bool profile_metal = flag && std::string(flag) == "1";
     server_context context;
     server_routes routes(params, context);
     const auto start = Clock::now();
@@ -82,7 +105,7 @@ static int serve(common_params & params) {
         std::string body;
         while (std::getline(std::cin, body)) {
             validate_request(body);
-            std::cout << infer(routes, std::move(body)).dump() << std::endl;
+            std::cout << infer(routes, std::move(body), profile_metal).dump() << std::endl;
         }
         if (!std::cin.eof()) {
             status = 4;
