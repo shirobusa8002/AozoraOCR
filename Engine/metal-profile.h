@@ -29,8 +29,8 @@ inline bool use_xxs_rows2() {
     return enabled;
 }
 
-// One server slot. Only sample the single-token decode after eight generated
-// tokens, never a prompt tail, an image batch or model warmup.
+// A paired request has separate sample windows for simultaneous decoding
+// and for the remaining slot after the first page finishes.
 struct MetalProfile {
     static constexpr int after_tokens = 8;
     using Shape = std::array<int64_t, 4>;
@@ -42,20 +42,41 @@ struct MetalProfile {
     struct Report {
         std::map<Key, Total> groups;
         int invalid_timestamps = 0;
+        int samples = 0;
     };
 
-    void reset(bool enabled) {
+    void reset(bool enabled, bool pair = false) {
         std::lock_guard<std::mutex> guard(lock);
         report = {};
+        tail_report = {};
+        pair_requested = pair;
+        paired_decodes = 0;
+        tail_decodes = 0;
         rows2_calls = 0;
         requested = enabled;
     }
 
     struct Decode {
         MetalProfile & profile;
-        Decode(MetalProfile & p, bool generating, int batch, int generated) : profile(p) {
+        Decode(MetalProfile & p, bool generating, int batch, int generated,
+               bool both = false, bool remaining = false) : profile(p) {
             profile.single_token = generating && batch == 1;
-            profile.active = profile.requested && generating && batch == 1 && generated == after_tokens;
+            bool sample = profile.requested && profile.single_token && generated == after_tokens;
+            bool tail = false;
+            if (profile.pair_requested) {
+                tail = remaining && batch == 1 && profile.paired_decodes > 0;
+                const auto step = both && batch == 2 ? ++profile.paired_decodes :
+                                  tail ? ++profile.tail_decodes : 0;
+                sample = step == 9 || step == 25 || step == 41;
+            } else if (both && batch == 2) {
+                ++profile.paired_decodes;
+            }
+            if (sample) {
+                std::lock_guard<std::mutex> guard(profile.lock);
+                profile.record_tail = tail;
+                ++(tail ? profile.tail_report : profile.report).samples;
+            }
+            profile.active = sample;
         }
         ~Decode() { profile.active = false; profile.single_token = false; }
         Decode(const Decode &) = delete;
@@ -74,26 +95,31 @@ struct MetalProfile {
 
     std::atomic<int64_t> rows2_calls{0};
     std::atomic<int64_t> paired_decodes{0};
+    std::atomic<int64_t> tail_decodes{0};
 
     void record(const Key & key, double start, double end) {
         std::lock_guard<std::mutex> guard(lock);
         if (!active) { return; }
+        auto & target = record_tail ? tail_report : report;
         if (!std::isfinite(start) || !std::isfinite(end) || start <= 0 || end <= start) {
-            ++report.invalid_timestamps;
+            ++target.invalid_timestamps;
             return;
         }
-        auto & group = report.groups[key];
+        auto & group = target.groups[key];
         ++group.calls;
         group.ms += (end - start) * 1000;
     }
 
-    Report snapshot() {
+    Report snapshot(bool tail = false) {
         std::lock_guard<std::mutex> guard(lock);
-        return report;
+        return tail ? tail_report : report;
     }
 
 private:
     std::atomic<bool> requested{false};
+    std::atomic<bool> pair_requested{false};
+    bool record_tail = false;
+    Report tail_report;
     std::atomic<bool> active{false};
     std::atomic<bool> single_token{false};
     std::mutex lock;

@@ -50,4 +50,21 @@ int main() {
     assert(report.invalid_timestamps == 4);
     metal.reset(true);
     assert(metal.snapshot().groups.empty() && metal.snapshot().invalid_timestamps == 0);
+    metal.reset(false, true);
+    { Decode before(metal, false, 1, 0, false, true); assert(!metal.sampling()); }
+    assert(metal.tail_decodes == 0);
+    for (int phase = 0; phase < 2; ++phase) {
+        for (int i = 1; i <= 50; ++i) {
+            { Decode input(metal, false, 2, 8); assert(!metal.sampling()); }
+            Decode sample(metal, false, phase ? 1 : 2, 8, !phase, phase);
+            assert(metal.sampling() == (i == 9 || i == 25 || i == 41));
+            metal.record(key, 1, phase ? 1.001 : 1.002);
+        }
+    }
+    assert(metal.paired_decodes == 50 && metal.tail_decodes == 50);
+    assert(metal.snapshot().samples == 3 && metal.snapshot(true).samples == 3);
+    assert(std::abs(metal.snapshot().groups.at(key).ms - 6) < 1e-8);
+    assert(std::abs(metal.snapshot(true).groups.at(key).ms - 3) < 1e-8);
+    metal.reset(false);
+    assert(metal.snapshot(true).groups.empty() && !metal.paired_decodes && !metal.tail_decodes);
 }

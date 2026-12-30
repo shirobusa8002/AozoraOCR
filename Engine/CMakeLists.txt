@@ -65,13 +65,19 @@ function(profile_calls target source pattern expected counter)
         code "${code}")
     if(target STREQUAL "server-context" AND GGML_METAL)
         insert_before(code "            ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());"
-            "            if (slots.size() == 2 && batch.view.size() == 2 &&
-                slots[0].state == SLOT_STATE_GENERATING && slots[1].state == SLOT_STATE_GENERATING) {
-                ++ocr_profile::metal.paired_decodes;
-            }
+            "            const auto is_decode = [&](int idx) {
+                const auto & token = batch.tokens[off + idx];
+                return !token.is_prompt && !token.media && token.i_embd < 0 && token.output;
+            };
+            const bool both = slots.size() == 2 && batch.view.size() == 2 &&
+                slots[0].state == SLOT_STATE_GENERATING && slots[1].state == SLOT_STATE_GENERATING &&
+                is_decode(0) && is_decode(1) && batch.tokens[off].id_slot != batch.tokens[off+1].id_slot;
+            const bool remaining = slots.size() == 2 && batch.view.size() == 1 && is_decode(0) &&
+                ((slots[0].state == SLOT_STATE_GENERATING && slots[1].state == SLOT_STATE_IDLE) ||
+                 (slots[1].state == SLOT_STATE_GENERATING && slots[0].state == SLOT_STATE_IDLE));
             ocr_profile::MetalProfile::Decode sample(ocr_profile::metal,
                 slots.size() == 1 && slots.front().state == SLOT_STATE_GENERATING,
-                batch.view.size(), slots.empty() ? 0 : slots.front().stats.n_gen);")
+                batch.view.size(), slots.empty() ? 0 : slots.front().stats.n_gen, both, remaining);")
         set(code "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-profile.h\"\n${code}")
     endif()
     set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-${source}")
