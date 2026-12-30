@@ -184,15 +184,84 @@ static bool run(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source)
     return ok;
 }
 
+static double median(std::vector<double> times) {
+    std::sort(times.begin(), times.end());
+    const size_t mid = times.size()/2;
+    return (times[mid-1] + times[mid])/2;
+}
+
+template<typename Block>
+static bool compare_pair(Problem<Block> p, id<MTLCommandQueue> queue, const Pipelines & states) {
+    const Dispatch modes[] = {Dispatch::sequential, Dispatch::grid, Dispatch::fused};
+    const char * names[] = {"serial", "grid", "shared"};
+    // Balance both position and relative order within every six passes.
+    const int orders[][3] = {{0,1,2},{1,2,0},{2,0,1},{2,1,0},{0,2,1},{1,0,2}};
+    std::array<std::vector<double>, 3> times, saved;
+    std::array<int, 3> mismatches{};
+    std::mt19937 rng(6656);
+    std::vector<float> reference(2*p.m);
+    for (int pair = 0; pair < 3; ++pair) {
+        auto * x = static_cast<float *>(p.input.contents);
+        for (int i = 0; i < 2*p.k; ++i) { x[i] = (int(rng() % 65536) - 32768) / 32768.f; }
+        p.measure(queue, states[0], 4, modes[0]);
+        std::memcpy(reference.data(), p.output.contents, p.output.length);
+        if (!std::all_of(reference.begin(), reference.end(), [](float f) { return std::isfinite(f); }) ||
+            std::equal(reference.begin(), reference.begin()+p.m, reference.begin()+p.m)) {
+            throw std::runtime_error("Invalid paired reference");
+        }
+        for (int pass = -1; pass < 18; ++pass) {
+            double us[3]{};
+            for (int i : orders[(pass+6)%6]) {
+                @autoreleasepool {
+                    us[i] = p.measure(queue, states[i], 4, modes[i]);
+                    for (int v = 0; v < 2; ++v) {
+                        auto * actual = static_cast<float *>(p.output.contents) + v*p.m;
+                        if (std::memcmp(reference.data()+v*p.m, actual, p.m*sizeof(float))) { ++mismatches[i]; }
+                    }
+                }
+            }
+            if (pass < 0) { continue; }
+            for (int i = 0; i < 3; ++i) {
+                times[i].push_back(us[i]);
+                saved[i].push_back(100*(us[0]-us[i])/us[0]);
+            }
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        std::printf("%s,%d,%d,%s,%zu,%.3f,%.3f,%d\n", Layout<Block>::xxs ? "IQ3_XXS" : "IQ3_S",
+                    p.k, p.m, names[i], times[i].size(), median(times[i]), median(saved[i]), mismatches[i]);
+    }
+    return mismatches == std::array<int, 3>{};
+}
+
+template<typename Block>
+static bool run_pairs(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source) {
+    auto stock = pipeline<Block>(dev, source, 4);
+    auto fused = pipeline<Block>(dev, aozora_pair_source(source, Layout<Block>::xxs), 4);
+    Pipelines states = {stock, stock, fused};
+    bool ok = compare_pair(Problem<Block>(dev, 6656, 19968, 2), queue, states);
+    if constexpr (!Layout<Block>::xxs) {
+        ok &= compare_pair(Problem<Block>(dev, 19968, 6656, 2), queue, states);
+    }
+    return ok;
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
             const bool xxs = argc == 3 && std::strcmp(argv[2], "--iq3-xxs") == 0;
-            if (argc != 2 && !xxs) { throw std::runtime_error("Expected generated shader path [--iq3-xxs]"); }
+            const bool paired = argc == 3 && std::strcmp(argv[2], "--pair") == 0;
+            if (argc != 2 && !xxs && !paired) { throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair]"); }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
+            if (paired) {
+                std::puts("type,columns,rows,mode,samples,median_gpu_us,median_saved_percent,mismatched_vectors");
+                bool ok = run_pairs<block_iq3_s>(dev, queue, source);
+                ok &= run_pairs<block_iq3_xxs>(dev, queue, source);
+                return ok ? 0 : 1;
+            }
             const bool ok = xxs ? run<block_iq3_xxs>(dev, queue, source) : run<block_iq3_s>(dev, queue, source);
             return ok ? 0 : 1;
         } catch (const std::exception & error) {
