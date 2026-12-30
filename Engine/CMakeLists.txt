@@ -38,6 +38,17 @@ target_compile_features(aozora-engine PRIVATE cxx_std_17)
 target_include_directories(aozora-engine PRIVATE "${llama_SOURCE_DIR}/tools/server")
 target_link_libraries(aozora-engine PRIVATE server-context)
 
+# Fail at configure time if a pinned insertion point has moved or become ambiguous.
+function(insert_before code_var anchor addition)
+    string(FIND "${${code_var}}" "${anchor}" first)
+    string(FIND "${${code_var}}" "${anchor}" last REVERSE)
+    if(first LESS 0 OR NOT first EQUAL last)
+        message(FATAL_ERROR "Recheck profiling hook at ${anchor}")
+    endif()
+    string(REPLACE "${anchor}" "${addition}\n${anchor}" patched "${${code_var}}")
+    set(${code_var} "${patched}" PARENT_SCOPE)
+endfunction()
+
 # Instrument only our build's copies. Never edit the shared runtime sources.
 function(profile_calls target source pattern expected counter)
     get_target_property(dir ${target} SOURCE_DIR)
@@ -52,6 +63,13 @@ function(profile_calls target source pattern expected counter)
     string(REGEX REPLACE "${pattern}"
         "{ ocr_profile::Counter::Scope timer{ocr_profile::${counter}}; \\0; }"
         code "${code}")
+    if(target STREQUAL "server-context" AND GGML_METAL)
+        insert_before(code "            ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());"
+            "            ocr_profile::MetalProfile::Decode sample(ocr_profile::metal,
+                slots.size() == 1 && slots.front().state == SLOT_STATE_GENERATING,
+                batch.view.size(), slots.empty() ? 0 : slots.front().stats.n_gen);")
+        set(code "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-profile.h\"\n${code}")
+    endif()
     set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-${source}")
     file(GENERATE OUTPUT "${copy}" CONTENT "#include \"${CMAKE_CURRENT_SOURCE_DIR}/profile.h\"\n${code}")
     list(REMOVE_AT files ${index})
@@ -63,3 +81,25 @@ profile_calls(server-context server-context.cpp
     "res = mtmd_batch_encode[(]mbatch.get[(][)][)]" 1 image)
 profile_calls(llama-common sampling.cpp
     "llama_sampler_(apply[(]grmr|accept[(]gsmpl->grmr), [^;]+" 5 grammar)
+
+if(GGML_METAL)
+    get_target_property(dir ggml-metal SOURCE_DIR)
+    get_target_property(files ggml-metal SOURCES)
+    file(READ "${dir}/ggml-metal-context.m" code)
+    insert_before(code "enum ggml_status ggml_metal_graph_compute("
+        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-sample.inc\"")
+    insert_before(code "                i1 = MIN(i1, gf->n_nodes);"
+        "                if (aozora_sampling_decode()) {
+                    i1 = MIN(i1, gf->n_nodes);
+                    enum ggml_status status = aozora_sample_chunk(ctx, gf, queue, i0, i1);
+                    if (status != GGML_STATUS_SUCCESS) { return status; }
+                    i0 = i1;
+                    continue;
+                }")
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-ggml-metal-context.m")
+    file(GENERATE OUTPUT "${copy}" CONTENT "${code}")
+    list(REMOVE_ITEM files ggml-metal-context.m)
+    list(APPEND files "${copy}" "${CMAKE_CURRENT_SOURCE_DIR}/metal-bridge.cpp")
+    set_property(TARGET ggml-metal PROPERTY SOURCES "${files}")
+    target_include_directories(ggml-metal PRIVATE "${dir}")
+endif()
