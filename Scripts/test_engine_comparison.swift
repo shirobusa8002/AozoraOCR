@@ -70,6 +70,57 @@ import Foundation
         precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
     }
 
+    static func checkTrials(_ page: FrozenPage) throws {
+        let order = (1...6).map { Experiment.controlled.order(round: $0) }
+        precondition(Set(order).count == 6)
+        for start in [0, 3] {
+            for position in 0..<3 {
+                precondition(Set(order[start..<(start + 3)].map { $0[position] }) == [.http, .direct, .candidate])
+            }
+        }
+        for (index, routes) in order.enumerated() {
+            precondition((routes.firstIndex(of: .direct)! < routes.firstIndex(of: .candidate)!) == index.isMultiple(of: 2))
+        }
+        var expected = page.fixture.expected
+        expected.illustrations = []
+        let encoded = try JSONEncoder().encode(expected)
+        let reference = try reply(String(decoding: encoded, as: UTF8.self))
+        let control = ComparisonRun(loadMS: 12, replies: [reference])
+        let base: [Route: ComparisonRun] = [.http: control, .direct: control]
+        let legacy = try Comparison(round: 1, experiment: .standard, index: 0, frozen: page,
+                                    runs: base, firstBaseline: nil)
+        precondition(legacy.directFirst == false && legacy.candidate == nil && legacy.executionOrder == nil)
+        let legacyData = try JSONEncoder().encode(legacy)
+        precondition(!String(decoding: legacyData, as: UTF8.self).contains("candidate"))
+        do {
+            _ = try Comparison(round: 1, experiment: .controlled, index: 0, frozen: page,
+                               runs: base, firstBaseline: nil)
+            preconditionFailure("A controlled trial requires a third measurement")
+        } catch OCRClientError.invalidResponse {}
+
+        func trial(_ candidate: Reply, first: Reply) throws -> Comparison {
+            var runs = base
+            var measured = candidate
+            measured.iq3Rows2Calls = 100
+            runs[.candidate] = ComparisonRun(loadMS: 16, replies: [measured])
+            return try Comparison(round: 2, experiment: .controlled, index: 0, frozen: page,
+                                  runs: runs, firstBaseline: [first])
+        }
+        let correct = try trial(reference, first: reference)
+        precondition(correct.equivalent && correct.accurate && correct.directFirst == nil)
+        precondition(correct.executionOrder == [.candidate, .http, .direct])
+        precondition(correct.candidateLoadMS == 16 && correct.candidate?.iq3Rows2Calls == 100)
+        let report = String(decoding: try JSONEncoder().encode(correct), as: UTF8.self)
+        precondition(!report.contains("private") && !report.contains(expected.blocks[0].text))
+        let changed = try reply(reference.content + " ")
+        let formatOnly = try trial(changed, first: reference)
+        precondition(formatOnly.sameOutput && !formatOnly.equivalent && formatOnly.accurate)
+        let unstable = try trial(reference, first: changed)
+        precondition(!unstable.equivalent && unstable.baselineStable == false)
+        let truncated = try trial(reply(reference.content, finish: "length"), first: reference)
+        precondition(!truncated.equivalent && !truncated.accurate)
+    }
+
     // The test executable is also a mock worker. Exercise framing and failure cleanup.
     static func mockWorker(mode: String) throws {
         if mode == "/malformed" {
@@ -120,6 +171,7 @@ import Foundation
         var settings = OCRSettings()
         settings.timeout = 2
         let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
+        try checkTrials(page)
         let profiled = ["/profile", "/missing", "/invalid", "/empty"]
         let candidate = ["/rows2", "/legacy", "/inactive"]
         let ordinary = ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected", "/stray"]
