@@ -69,9 +69,9 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
 }
 
 // b13743 ggml-metal-device.cpp: 19968 > 6144 rows, 6656/64 >= 8 K steps.
-// Only the observed generic IQ3_XXS nt4_rt1, no fused residual ADD.
+// Keep rt1, eight SIMD groups and no fused residual ADD for all tile counts.
 static constexpr int16_t mmaNSG = 8;
-static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, NSString * path) {
+static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path) {
     NSError * error = nil;
     NSString * source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
     if (!source) { throw std::runtime_error(error.localizedDescription.UTF8String); }
@@ -80,6 +80,12 @@ static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, NSString * pa
     id<MTLLibrary> library = [dev newLibraryWithSource:source options:options error:&error];
     if (!library) { throw std::runtime_error(error.localizedDescription.UTF8String); }
 
+    return library;
+}
+
+static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary> library, int nt) {
+    if (nt != 1 && nt != 2 && nt != 4) { throw std::runtime_error("Unsupported MMA tile count"); }
+    NSError * error = nil;
     MTLFunctionConstantValues * values = [MTLFunctionConstantValues new];
     int16_t nsg = mmaNSG, one = 1;
     int32_t ne00 = 0; // generic kernel uses args.ne00
@@ -90,7 +96,7 @@ static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, NSString * pa
     }
     [values setConstantValue:&ne00 type:MTLDataTypeInt atIndex:FC_MUL_MV_MMA + 4];
     [values setConstantValue:&add type:MTLDataTypeBool atIndex:FC_MUL_MV_MMA + 5];
-    NSString * entry = @"kernel_mul_mv_mma_iq3_xxs_f32_nt4_rt1";
+    NSString * entry = [NSString stringWithFormat:@"kernel_mul_mv_mma_iq3_xxs_f32_nt%d_rt1", nt];
     id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
     auto state = [dev newComputePipelineStateWithFunction:fn error:&error];
@@ -126,7 +132,7 @@ struct Problem {
     }
 
     double measure(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state, int rows,
-                   Dispatch mode = Dispatch::single) {
+                   Dispatch mode = Dispatch::single, int nt = 4) {
         const bool mma = mode == Dispatch::mma;
         if (mma && (!Layout<Block>::xxs || k != 6656 || m != 19968)) {
             throw std::runtime_error("Unexpected MMA shape or type");
@@ -160,8 +166,8 @@ struct Problem {
         }
         [enc setBuffer:matrix offset:0 atIndex:1];
         const int nsg = mma ? mmaNSG : Layout<Block>::nsg;
-        const int tileRows = mma ? 8 * 4 : rows * nsg;
-        const int scratch = mma ? nsg * 4 * 8 * 8 * sizeof(float) : Layout<Block>::scratch;
+        const int tileRows = mma ? 8 * nt : rows * nsg;
+        const int scratch = mma ? nsg * nt * 8 * 8 * sizeof(float) : Layout<Block>::scratch;
         [enc setThreadgroupMemoryLength:scratch atIndex:0];
         // Give both baseline launches one command buffer and one GPU timing interval.
         for (int i = 0; i < calls; ++i) {
@@ -297,7 +303,7 @@ static bool run_pairs(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * s
 // Keep the old grid path as an untimed check on the shared implementation.
 // MMA is the sole timing baseline and bitwise acceptance reference.
 static bool compare_mma(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source, NSString * path) {
-    auto mma = mma_pipeline(dev, path);
+    auto mma = mma_pipeline(dev, mma_library(dev, path), 4);
     auto shared = pipeline<block_iq3_xxs>(dev, aozora_pair_source(source, true), 4);
     auto grid = pipeline<block_iq3_xxs>(dev, source, 4);
     Problem<block_iq3_xxs> p(dev, 6656, 19968, 2);
