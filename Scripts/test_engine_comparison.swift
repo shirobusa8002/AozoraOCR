@@ -382,6 +382,10 @@ import Foundation
                 var data = try JSONSerialization.data(withJSONObject: row) + Data([10])
                 row["content"] = "second"
                 row["pairedDecodes"] = mode == "/pair-zero" ? 0 : 1
+                if ProcessInfo.processInfo.environment["AOZORA_PAGE_PAIR"] == "fixed" && mode != "/pair-missing" {
+                    row["fixedCalls"] = mode == "/pair-unused" ? 0 : 56
+                }
+                if mode == "/pair-unexpected" { row["fixedCalls"] = 56 }
                 row["peak_rss_bytes"] = 110
                 data += try JSONSerialization.data(withJSONObject: row) + Data([10])
                 try FileHandle.standardOutput.write(contentsOf: data)
@@ -430,7 +434,7 @@ import Foundation
         let candidate = ["/rows2", "/legacy", "/inactive"]
         let xxs = ["/xxs", "/both", "/inactive-xxs"]
         let ordinary = ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected", "/stray",
-                        "/pair", "/pair-zero"]
+                        "/pair", "/pair-zero", "/pair-fixed", "/pair-missing", "/pair-unused", "/pair-unexpected"]
         for mode in ordinary + profiled + candidate + xxs {
             let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
                                   manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
@@ -438,13 +442,15 @@ import Foundation
             if mode == "/normal" { try checkGroupedWorker(page, base: worker) }
             let start = ContinuousClock.now
             if mode.hasPrefix("/pair") {
+                let pairMode: WorkerMode = ["/pair-fixed", "/pair-missing", "/pair-unused"].contains(mode) ? .fixedPair : .pair
                 do {
-                    _ = try worker.direct([page], mode: .pair)
+                    _ = try worker.direct([page], mode: pairMode)
                     preconditionFailure("One page must not start paired inference")
                 } catch OCRClientError.invalidResponse {}
                 do {
-                    let run = try worker.direct([page, page], mode: .pair)
-                    precondition(mode == "/pair" && run.replies.map(\.content) == ["first", "second"])
+                    let run = try worker.direct([page, page], mode: pairMode)
+                    precondition(run.replies.last?.fixedCalls == (pairMode == .fixedPair ? 56 : nil))
+                    precondition((mode == "/pair" || mode == "/pair-fixed") && run.replies.map(\.content) == ["first", "second"])
                     let inputs = [page, page]
                     let pair = try PagePairTrial.Result(run, inputs: inputs, paired: true)
                     let serial = try PagePairTrial.Result(run, inputs: inputs, paired: false)
@@ -452,7 +458,7 @@ import Foundation
                     precondition(serial.totalMS == pair.firstMS + pair.totalMS && pair.peakRSSBytes == 110)
                     precondition(run.replies.last?.pairedDecodes == 1)
                 } catch is MetalSampleError {
-                    precondition(mode == "/pair-zero")
+                    precondition(["/pair-zero", "/pair-missing", "/pair-unused", "/pair-unexpected"].contains(mode))
                 }
                 continue
             }

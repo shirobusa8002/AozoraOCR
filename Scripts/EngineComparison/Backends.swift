@@ -8,15 +8,16 @@ struct ComparisonRun {
 }
 
 enum WorkerMode {
-    case standard, profile, rows2, rows2XXS, pair, pairs, firstThenPairs, profilePair
+    case standard, profile, rows2, rows2XXS, pair, pairs, firstThenPairs, profilePair, fixedPair
 
+    var singlePair: Bool { self == .pair || self == .profilePair || self == .fixedPair }
     var grouped: Bool { self == .pairs || self == .firstThenPairs }
 
     func groups(_ count: Int) -> [Range<Int>] {
         var result = [Range<Int>]()
         var i = 0
         while i < count {
-            let two = self == .pair || self == .profilePair || self == .pairs || (self == .firstThenPairs && i > 0)
+            let two = singlePair || self == .pairs || (self == .firstThenPairs && i > 0)
             let end = min(i + (two ? 2 : 1), count)
             result.append(i..<end)
             i = end
@@ -26,7 +27,8 @@ enum WorkerMode {
 
     func validate(_ reply: Reply) throws {
         guard self == .profilePair || reply.pairProfile == nil,
-              self == .pair || self == .profilePair || grouped || reply.pairedDecodes == nil,
+              self == .fixedPair || reply.fixedCalls == nil,
+              singlePair || grouped || reply.pairedDecodes == nil,
               self == .profile ? reply.metal?.isComplete == true : reply.metal == nil,
               self == .rows2 ? (reply.iq3Rows2Calls ?? 0) > 0 : reply.iq3Rows2Calls == nil,
               self == .rows2XXS ? (reply.iq3XXSRows2Calls ?? 0) > 0 : reply.iq3XXSRows2Calls == nil else {
@@ -66,7 +68,7 @@ struct Backends {
 
     func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard,
                 onDelivery: (Int, Reply) throws -> Void = { _, _ in }) throws -> ComparisonRun {
-        guard (mode != .pair && mode != .profilePair) || pages.count == 2 else { throw OCRClientError.invalidResponse }
+        guard !mode.singlePair || pages.count == 2 else { throw OCRClientError.invalidResponse }
         struct Ready: Decodable { let revision: String; let groupProtocol: Int? }
         let urls = try configuration.resolve()
         let process = Process()
@@ -80,6 +82,7 @@ struct Backends {
         case .profile: process.environment?["AOZORA_PROFILE_METAL"] = "1"
         case .rows2: process.environment?["AOZORA_IQ3_ROWS2"] = "1"
         case .rows2XXS: process.environment?["AOZORA_IQ3_ROWS2"] = "xxs"
+        case .fixedPair: process.environment?["AOZORA_PAGE_PAIR"] = "fixed"
         case .pair: process.environment?["AOZORA_PAGE_PAIR"] = "1"
         case .profilePair: process.environment?["AOZORA_PAGE_PAIR"] = "profile"
         case .pairs, .firstThenPairs: process.environment?["AOZORA_PAGE_PAIR"] = "groups"
@@ -150,7 +153,10 @@ struct Backends {
                     if mode == .profilePair && reply.pairProfile?.valid(pairedDecodes: reply.pairedDecodes ?? 0) != true {
                         throw MetalSampleError.unexpectedOrIncomplete
                     }
-                } else if reply.pairedDecodes != nil || reply.pairProfile != nil { throw MetalSampleError.unexpectedOrIncomplete }
+                    if mode == .fixedPair && (reply.fixedCalls ?? 0) <= 0 {
+                        throw MetalSampleError.unexpectedOrIncomplete
+                    }
+                } else if reply.fixedCalls != nil || reply.pairedDecodes != nil || reply.pairProfile != nil { throw MetalSampleError.unexpectedOrIncomplete }
                 try onDelivery(index, reply)
                 replies.append(reply)
             }

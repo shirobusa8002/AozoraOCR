@@ -128,3 +128,36 @@ struct PagePairTrial: Encodable {
         return !equivalent ? 1 : accurate ? 0 : 3
     }
 }
+
+// Both workers use two slots. Only the candidate enables the 6656-column entry.
+struct FixedTrial: Encodable {
+    let round: Int
+    let fixedFirst: Bool
+    let bodySHA256: [String]
+    let stock, fixed: PagePairTrial.Result
+    let stockDecodes, fixedDecodes, fixedCalls: Int
+    let sameOutput, baselineStable: [Bool]
+
+    static func run(_ engines: Backends, inputs: [FrozenPage], rounds: Int, encoder: JSONEncoder) throws -> Int32 {
+        var reference: [Reply]?
+        var equivalent = true, accurate = true
+        for round in 1...rounds {
+            let reverse = round.isMultiple(of: 2)
+            let a = try engines.direct(inputs, mode: reverse ? .fixedPair : .pair)
+            let b = try engines.direct(inputs, mode: reverse ? .pair : .fixedPair)
+            let (stock, fixed) = reverse ? (b, a) : (a, b)
+            let baseline = reference ?? stock.replies
+            let report = try Self(round: round, fixedFirst: reverse, bodySHA256: inputs.map(\.digest),
+                stock: .init(stock, inputs: inputs, paired: true), fixed: .init(fixed, inputs: inputs, paired: true),
+                stockDecodes: stock.replies.last?.pairedDecodes ?? 0, fixedDecodes: fixed.replies.last?.pairedDecodes ?? 0,
+                fixedCalls: fixed.replies.last?.fixedCalls ?? 0,
+                sameOutput: zip(stock.replies, fixed.replies).map { $0.matches($1) },
+                baselineStable: zip(baseline, stock.replies).map { $0.matches($1) })
+            reference = baseline
+            equivalent = equivalent && !report.sameOutput.contains(false) && !report.baselineStable.contains(false)
+            accurate = accurate && (report.stock.pages + report.fixed.pages).allSatisfy(\.accepted)
+            try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data([10]))
+        }
+        return !equivalent ? 1 : accurate ? 0 : 3
+    }
+}

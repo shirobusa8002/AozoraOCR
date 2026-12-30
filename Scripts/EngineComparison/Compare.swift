@@ -36,7 +36,8 @@ struct Compare {
                 exit(2)
             }
         }
-        let pair = arguments.count == 6 && arguments[5] == "--compare-pair"
+        let fixed = arguments.count == 6 && arguments[5] == "--compare-fixed-s"
+        let pair = fixed || (arguments.count == 6 && arguments[5] == "--compare-pair")
         let book = arguments.count == 6 && arguments[5] == "--compare-book"
         let audit = arguments.count == 5 && arguments[4] == "--audit-synthetic"
         let profilePair = arguments.count == 5 && arguments[4] == "--profile-pair"
@@ -44,7 +45,7 @@ struct Compare {
               let experiment = Experiment(rawValue: arguments.count == 6 && !pair && !book ? arguments[5] : ""),
               arguments.count == 5 || pair || book || experiment != .standard,
               let rounds = (audit || profilePair) ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair | --compare-fixed-s | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
@@ -97,6 +98,7 @@ struct Compare {
                 exit(matches.contains(false) ? 1 : accepted.contains(false) ? 3 : 0)
             }
             if book { exit(try BookTrial.run(engines, inputs: pages, directory: directory, rounds: rounds, encoder: encoder)) }
+            if fixed { exit(try FixedTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
             if pair { exit(try PagePairTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
             if audit {
                 let run = try engines.direct(pages)
