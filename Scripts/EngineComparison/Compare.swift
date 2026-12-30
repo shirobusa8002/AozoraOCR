@@ -19,10 +19,17 @@ struct Compare {
     static func main() async {
         signal(SIGPIPE, SIG_IGN)
         let arguments = CommandLine.arguments
-        guard arguments.count == 5, let rounds = Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds\n".utf8))
+        let profileMetal = arguments.count == 6 && arguments.last == "--profile-metal"
+        guard arguments.count == 5 || profileMetal, let rounds = Int(arguments[4]), (1...100).contains(rounds) else {
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal]\n".utf8))
             exit(2)
         }
+        #if !arch(arm64)
+        if profileMetal {
+            FileHandle.standardError.write(Data("Metal profiling requires an arm64 worker and CLI.\n".utf8))
+            exit(2)
+        }
+        #endif
         let worker = URL(fileURLWithPath: arguments[1])
         let runtime = URL(fileURLWithPath: arguments[2], isDirectory: true)
         let directory = URL(fileURLWithPath: arguments[3], isDirectory: true)
@@ -45,11 +52,11 @@ struct Compare {
                 let directFirst = round.isMultiple(of: 2)
                 let http: ComparisonRun, direct: ComparisonRun
                 if directFirst {
-                    direct = try engines.direct(pages)
+                    direct = try engines.direct(pages, profileMetal: profileMetal)
                     http = try await engines.http(pages)
                 } else {
                     http = try await engines.http(pages)
-                    direct = try engines.direct(pages)
+                    direct = try engines.direct(pages, profileMetal: profileMetal)
                 }
                 for (index, page) in pages.enumerated() {
                     let a = http.replies[index], b = direct.replies[index]
@@ -65,6 +72,9 @@ struct Compare {
                 if firstBaseline == nil { firstBaseline = http.replies }
             }
             exit(!equivalent ? 1 : accurate ? 0 : 3)
+        } catch is MetalSampleError {
+            FileHandle.standardError.write(Data("Missing, incomplete or unexpected Metal sample. Check the worker build and generation length.\n".utf8))
+            exit(2)
         } catch {
             // Do not emit transport errors or parsing exceptions containing response text.
             FileHandle.standardError.write(Data("Comparison failed (\(type(of: error))). Check worker, runtime, models and corpus.\n".utf8))

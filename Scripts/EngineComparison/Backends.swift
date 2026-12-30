@@ -35,7 +35,7 @@ struct Backends {
         }
     }
 
-    func direct(_ pages: [FrozenPage]) throws -> ComparisonRun {
+    func direct(_ pages: [FrozenPage], profileMetal: Bool = false) throws -> ComparisonRun {
         struct Ready: Decodable { let revision: String }
         let urls = try configuration.resolve()
         let process = Process()
@@ -44,6 +44,7 @@ struct Backends {
         process.arguments = try LocalInferenceEngine.launchArguments(model: urls.model, projector: urls.projector,
                                                                      manifest: manifest, port: nil)
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+        if profileMetal { process.environment?["AOZORA_PROFILE_METAL"] = "1" }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -88,6 +89,9 @@ struct Backends {
                 return try receive(Reply.self)
             }
             reply.roundTripMS = elapsedMS(since: start)
+            guard profileMetal ? reply.metal?.isComplete == true : reply.metal == nil else {
+                throw MetalSampleError.unexpectedOrIncomplete
+            }
             replies.append(reply)
         }
         try input.fileHandleForWriting.close()
@@ -96,3 +100,5 @@ struct Backends {
         return ComparisonRun(loadMS: loadMS, replies: replies)
     }
 }
+
+enum MetalSampleError: Error { case unexpectedOrIncomplete }

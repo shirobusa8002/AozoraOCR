@@ -28,6 +28,27 @@ struct Timings: Codable {
     let prompt_ms, predicted_ms: Double
 }
 
+struct MetalSample: Codable {
+    struct Group: Codable {
+        let op, sourceType: String
+        let lhs, rhs: [Int]
+        let nodes, calls: Int
+        let gpuMS: Double
+
+        var isValid: Bool {
+            !op.isEmpty && !sourceType.isEmpty && lhs.count == 4 && rhs.count == 4 &&
+                (lhs + rhs).allSatisfy { $0 >= 0 } && nodes > 0 && calls > 0 && gpuMS.isFinite && gpuMS > 0
+        }
+    }
+
+    let afterTokens, invalidTimestamps: Int
+    let groups: [Group]
+
+    var isComplete: Bool {
+        afterTokens == 8 && invalidTimestamps == 0 && !groups.isEmpty && groups.allSatisfy(\.isValid)
+    }
+}
+
 // Not Encodable: response text must never be included in benchmark reports.
 struct Reply: Decodable {
     let content: String
@@ -37,6 +58,7 @@ struct Reply: Decodable {
     var roundTripMS: Double?
     let image_encode_ms, grammar_ms: Double?
     let image_encode_calls, grammar_calls, peak_rss_bytes: Int?
+    var metal: MetalSample?
 
     static func http(_ data: Data, elapsed: Double) throws -> Reply {
         struct Completion: Decodable {
@@ -85,6 +107,7 @@ struct Measurement: Encodable {
     let finishReason: String
     let imageEncodeMS, grammarMS: Double?
     let imageEncodeCalls, grammarCalls, peakRSSBytes: Int?
+    let metal: MetalSample?
     let metric: RuntimePageMetric?
     let illustrationDifferences: [IllustrationDifference]?
     let continuityMatches, illustrationsMatch, accepted: Bool
@@ -99,6 +122,7 @@ struct Measurement: Encodable {
         grammarMS = reply.grammar_ms
         grammarCalls = reply.grammar_calls
         peakRSSBytes = reply.peak_rss_bytes
+        metal = reply.metal
         guard let result = try? JSONDecoder().decode(OCRResult.self, from: Data(reply.content.utf8)) else {
             metric = nil
             continuityMatches = false
