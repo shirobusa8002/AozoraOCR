@@ -4,13 +4,28 @@ import Foundation
 struct ComparisonRun {
     let loadMS: Double
     let replies: [Reply]
+    var deliveredMS: [Double] = []
 }
 
 enum WorkerMode {
-    case standard, profile, rows2, rows2XXS, pair
+    case standard, profile, rows2, rows2XXS, pair, pairs, firstThenPairs
+
+    var grouped: Bool { self == .pairs || self == .firstThenPairs }
+
+    func groups(_ count: Int) -> [Range<Int>] {
+        var result = [Range<Int>]()
+        var i = 0
+        while i < count {
+            let two = self == .pair || self == .pairs || (self == .firstThenPairs && i > 0)
+            let end = min(i + (two ? 2 : 1), count)
+            result.append(i..<end)
+            i = end
+        }
+        return result
+    }
 
     func validate(_ reply: Reply) throws {
-        guard self == .pair || reply.pairedDecodes == nil,
+        guard self == .pair || grouped || reply.pairedDecodes == nil,
               self == .profile ? reply.metal?.isComplete == true : reply.metal == nil,
               self == .rows2 ? (reply.iq3Rows2Calls ?? 0) > 0 : reply.iq3Rows2Calls == nil,
               self == .rows2XXS ? (reply.iq3XXSRows2Calls ?? 0) > 0 : reply.iq3XXSRows2Calls == nil else {
@@ -48,9 +63,10 @@ struct Backends {
         }
     }
 
-    func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard) throws -> ComparisonRun {
+    func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard,
+                onDelivery: (Int, Reply) throws -> Void = { _, _ in }) throws -> ComparisonRun {
         guard mode != .pair || pages.count == 2 else { throw OCRClientError.invalidResponse }
-        struct Ready: Decodable { let revision: String }
+        struct Ready: Decodable { let revision: String; let groupProtocol: Int? }
         let urls = try configuration.resolve()
         let process = Process()
         let input = Pipe(), output = Pipe()
@@ -64,6 +80,7 @@ struct Backends {
         case .rows2: process.environment?["AOZORA_IQ3_ROWS2"] = "1"
         case .rows2XXS: process.environment?["AOZORA_IQ3_ROWS2"] = "xxs"
         case .pair: process.environment?["AOZORA_PAGE_PAIR"] = "1"
+        case .pairs, .firstThenPairs: process.environment?["AOZORA_PAGE_PAIR"] = "groups"
         }
         process.standardInput = input
         process.standardOutput = output
@@ -103,35 +120,41 @@ struct Backends {
             }
         }
         let ready = try withDeadline { try receive(Ready.self) }
-        guard ready.revision == manifest.commit else { throw OCRClientError.invalidResponse }
+        guard ready.revision == manifest.commit, ready.groupProtocol == (mode.grouped ? 1 : nil)
+        else { throw OCRClientError.invalidResponse }
         let loadMS = elapsedMS(since: start)
         var replies = [Reply]()
-        let pairStart = ContinuousClock.now
-        for (index, page) in pages.enumerated() {
-            let start = mode == .pair ? pairStart : ContinuousClock.now
-            var reply = try withDeadline {
-                if mode != .pair || index == 0 {
-                    for request in mode == .pair ? pages : [page] {
-                        try input.fileHandleForWriting.write(contentsOf: request.body)
-                        try input.fileHandleForWriting.write(contentsOf: Data([10]))
-                    }
+        var deliveries = [Double]()
+        let runStart = ContinuousClock.now
+        for group in mode.groups(pages.count) {
+            let start = ContinuousClock.now
+            try withDeadline {
+                if mode.grouped {
+                    try input.fileHandleForWriting.write(contentsOf: Data("\(group.count)\n".utf8))
                 }
-                return try receive(Reply.self)
+                for request in pages[group] {
+                    try input.fileHandleForWriting.write(contentsOf: request.body)
+                    try input.fileHandleForWriting.write(contentsOf: Data([10]))
+                }
             }
-            reply.roundTripMS = elapsedMS(since: start)
-            try mode.validate(reply)
-            replies.append(reply)
+            for index in group {
+                var reply = try withDeadline { try receive(Reply.self) }
+                reply.roundTripMS = elapsedMS(since: start)
+                deliveries.append(elapsedMS(since: runStart))
+                try mode.validate(reply)
+                guard reply.pageIndex == (mode.grouped ? index : nil) else { throw OCRClientError.invalidResponse }
+                if group.count == 2 && index == group.last {
+                    guard (reply.pairedDecodes ?? 0) > 0 else { throw MetalSampleError.unexpectedOrIncomplete }
+                } else if reply.pairedDecodes != nil { throw MetalSampleError.unexpectedOrIncomplete }
+                try onDelivery(index, reply)
+                replies.append(reply)
+            }
         }
         guard pending.isEmpty else { throw OCRClientError.invalidResponse }
-        if mode == .pair {
-            guard replies[0].pairedDecodes == nil, (replies[1].pairedDecodes ?? 0) > 0 else {
-                throw MetalSampleError.unexpectedOrIncomplete
-            }
-        }
         try input.fileHandleForWriting.close()
         withDeadline { process.waitUntilExit() }
         guard process.terminationStatus == 0 else { throw OCRClientError.invalidResponse }
-        return ComparisonRun(loadMS: loadMS, replies: replies)
+        return ComparisonRun(loadMS: loadMS, replies: replies, deliveredMS: deliveries)
     }
 }
 

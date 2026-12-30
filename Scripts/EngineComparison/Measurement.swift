@@ -74,6 +74,7 @@ struct Reply: Decodable {
     var iq3Rows2Calls: Int?
     var iq3XXSRows2Calls: Int?
     var pairedDecodes: Int?
+    var pageIndex: Int?
 
     static func http(_ data: Data, elapsed: Double) throws -> Reply {
         struct Completion: Decodable {
