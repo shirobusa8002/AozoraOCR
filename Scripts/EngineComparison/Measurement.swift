@@ -136,6 +136,7 @@ struct PageChecks: Encodable {
     enum NumberStatus: String, Encodable { case matched, missing, unexpected, wrong }
     let pageNumber: NumberStatus
     let pageTypeMatches, runningHeadersMatch, hasUncertainTexts: Bool
+    let fromPreviousMatches, toNextMatches: Bool
 
     init(_ result: OCRResult, expected: OCRResult) {
         if result.pageNumber == expected.pageNumber { pageNumber = .matched }
@@ -145,6 +146,8 @@ struct PageChecks: Encodable {
         pageTypeMatches = result.pageType == expected.pageType
         runningHeadersMatch = result.runningHeaders == expected.runningHeaders
         hasUncertainTexts = !result.uncertainTexts.isEmpty
+        fromPreviousMatches = result.continuesFromPreviousPage == expected.continuesFromPreviousPage
+        toNextMatches = result.continuesToNextPage == expected.continuesToNextPage
     }
 }
 
@@ -189,9 +192,9 @@ struct Measurement: Encodable {
         }
         let score = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: elapsedMS / 1000)
         metric = score
-        pageChecks = PageChecks(result, expected: fixture.expected)
-        continuityMatches = result.continuesToNextPage == fixture.expected.continuesToNextPage &&
-            result.continuesFromPreviousPage == fixture.expected.continuesFromPreviousPage
+        let checks = PageChecks(result, expected: fixture.expected)
+        pageChecks = checks
+        continuityMatches = checks.fromPreviousMatches && checks.toNextMatches
         let reference = fixture.expected.illustrations ?? []
         illustrationDifferences = IllustrationDifference.compare(result.illustrations, to: reference)
         illustrationOverlap = IllustrationOverlap.compare(result.illustrations, to: reference)

@@ -52,7 +52,13 @@ import Foundation
         let wrong = try reply(encode(result))
         let badScore = Measurement(wrong, fixture: fixture)
         precondition(wrong.matches(wrong) && !badScore.accepted && !badScore.continuityMatches)
+        precondition(badScore.pageChecks?.fromPreviousMatches == true && badScore.pageChecks?.toNextMatches == false)
         result.continuesToNextPage.toggle()
+        result.continuesFromPreviousPage.toggle()
+        let wrongStart = Measurement(try reply(encode(result)), fixture: fixture)
+        precondition(!wrongStart.accepted && !wrongStart.continuityMatches)
+        precondition(wrongStart.pageChecks?.fromPreviousMatches == false && wrongStart.pageChecks?.toNextMatches == true)
+        result.continuesFromPreviousPage.toggle()
         result.illustrations = [.init(x: 0, y: 0, width: 1, height: 1, beforeBlock: 0, description: "")]
         let extra = try reply(encode(result))
         let extraScore = Measurement(extra, fixture: fixture)
