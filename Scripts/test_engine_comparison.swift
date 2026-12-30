@@ -68,6 +68,32 @@ import Foundation
         precondition(differences == [.bounds, .beforeBlock, .description])
         let encoded = try JSONEncoder().encode(differences)
         precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
+
+        let full = original[0]
+        var frame = full
+        frame.x = 0.25
+        frame.width = 0.5
+        let padded = IllustrationOverlap(full, frame)!
+        precondition(padded.wholePage && padded.containsReference && padded.coverage == 1)
+        precondition(padded.intersectionOverUnion == 0.5)
+        var clipped = frame
+        clipped.x = 0.5
+        let partial = IllustrationOverlap(clipped, frame)!
+        precondition(!partial.containsReference && partial.coverage == 0.5)
+        precondition(abs(partial.intersectionOverUnion - 1.0 / 3) < 1e-9)
+        clipped.width = 0.125
+        clipped.x = 0.875
+        precondition(IllustrationOverlap(clipped, frame)?.coverage == 0)
+        clipped.width = -0.125
+        precondition(IllustrationOverlap(clipped, frame) == nil)
+        precondition(IllustrationOverlap.compare([], to: [frame]) == nil)
+        var reference = fixture.expected
+        reference.illustrations = [frame]
+        let withFrame = RuntimeRegressionCorpus.Fixture(id: fixture.id, image: fixture.image,
+                                                       maximumCharacterErrors: 0, expected: reference)
+        let mismatch = Measurement(extra, fixture: withFrame)
+        precondition(mismatch.illustrationOverlap?[0]?.containsReference == true)
+        precondition(!mismatch.accepted && mismatch.illustrationDifferences == [.bounds])
     }
 
     static func checkTrials(_ page: FrozenPage) throws {

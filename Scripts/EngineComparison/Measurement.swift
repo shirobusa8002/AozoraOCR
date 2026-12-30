@@ -101,6 +101,34 @@ enum IllustrationDifference: String, Encodable {
     }
 }
 
+// Compare normalized frames in reading order without recording coordinates or text.
+// This describes the mismatch and never relaxes the exact-match quality check.
+struct IllustrationOverlap: Encodable {
+    let coverage, intersectionOverUnion: Double
+    let containsReference, wholePage: Bool
+
+    init?(_ actual: OCRIllustration, _ expected: OCRIllustration) {
+        let page = CGRect(x: 0, y: 0, width: 1, height: 1)
+        guard actual.width > 0, actual.height > 0, expected.width > 0, expected.height > 0,
+              Illustration.valid(actual.rect), Illustration.valid(expected.rect) else { return nil }
+        let observed = actual.rect.intersection(page)
+        let reference = expected.rect.intersection(page)
+        func area(_ box: CGRect) -> Double { box.isEmpty ? 0 : box.width * box.height }
+        let target = area(reference), measured = area(observed)
+        guard target > 0, measured > 0 else { return nil }
+        let common = min(area(reference.intersection(observed)), target, measured)
+        containsReference = observed.contains(reference)
+        wholePage = observed == page
+        coverage = containsReference ? 1 : common / target
+        intersectionOverUnion = common / (target + measured - common)
+    }
+
+    static func compare(_ actual: [OCRIllustration]?, to expected: [OCRIllustration]) -> [Self?]? {
+        guard let actual, !expected.isEmpty, actual.count == expected.count else { return nil }
+        return zip(actual, expected).map { Self($0, $1) }
+    }
+}
+
 // A missing number may be tolerated by the corpus. A wrong number never is.
 // Keep the observed values (including running headers) out of the report.
 struct PageChecks: Encodable {
@@ -131,6 +159,7 @@ struct Measurement: Encodable {
     let metric: RuntimePageMetric?
     let pageChecks: PageChecks?
     let illustrationDifferences: [IllustrationDifference]?
+    let illustrationOverlap: [IllustrationOverlap?]?
     let continuityMatches, illustrationsMatch, accepted: Bool
 
     init(_ reply: Reply, fixture: RuntimeRegressionCorpus.Fixture) {
@@ -150,6 +179,7 @@ struct Measurement: Encodable {
             pageChecks = nil
             continuityMatches = false
             illustrationDifferences = nil
+            illustrationOverlap = nil
             illustrationsMatch = false
             accepted = false
             return
@@ -161,6 +191,7 @@ struct Measurement: Encodable {
             result.continuesFromPreviousPage == fixture.expected.continuesFromPreviousPage
         let reference = fixture.expected.illustrations ?? []
         illustrationDifferences = IllustrationDifference.compare(result.illustrations, to: reference)
+        illustrationOverlap = IllustrationOverlap.compare(result.illustrations, to: reference)
         illustrationsMatch = result.illustrations == reference
         accepted = finishReason == "stop" && illustrationsMatch &&
             RuntimeRegressionCorpus.accepts(fixture: fixture, result: result, metric: score)
