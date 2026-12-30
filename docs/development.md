@@ -124,6 +124,25 @@ swift Scripts/generate_illustration_fixture.swift .build/ocr-engine/extended --e
 
 `--inspect-inputs` は通常の比較と同じ設定で送信本文を生成し、ページ順とハッシュ2種だけを返します。比較ログにも同じ指標を記録します。`bodySHA256` は実際に送るバイト列、`sortedBodySHA256` はJSONオブジェクトのキーをソートして再符号化した結果です。配列順は変えません。後者だけが一致するなら、キー順やエスケープなどの表現の違いを調べます。後者も違う場合は画像や設定などの値を確認します。スキーマの項目順は生成に影響し得るため、比較の同一性には常に前者を使います。事前検査と実測は別々に送信本文を作るので、実測時の値はそのログで確認してください。
 
+### 合成6ページの誤りを切り分ける
+
+事前検査と同じ拡張原稿を使います。実モデルを使うこの検査は専用プロセスの既定設定で1周し、結果をページ順のJSON配列で返します。通常の速度比較とは出力形式が異なります。
+
+```sh
+.build/ocr-engine/compare-engine ".build/ocr-engine/$(uname -m)/aozora-engine" \
+  .build/inference/runtime .build/ocr-engine/extended --audit-synthetic \
+  > .build/ocr-engine/quality.json
+echo "$?"
+python3 -m json.tool .build/ocr-engine/quality.json
+```
+
+[検査処理](../Scripts/EngineComparison/QualityAudit.swift) は従来の `measurement.accepted` を維持します。全ページ合格なら終了コード0、不合格を含めば3、入力不備や実行・解析失敗は2です。次の内訳は原因調査に使います。
+
+- `text.bodyErrors` と `bodyLength` は青空文庫の傍点注記を除いて既存の文字照合を再実行した値です。`expectedMarks`、`matchedMarks`、`extraMarks` は傍点の正解数、一致数、余分な数です。形式が `時計［＃「時計」に傍点］` の注記について、直前の対象語、ブロック番号、その語の出現順を照合します。閉じていない注記などは本文側に残ります。`expectedImages` と `detectedImages` で挿絵の過検出も確認します。配列自体が欠落すれば後者は省略されます。
+- `measurement.pageChecks` で前後方向の継続と番号を検査します。4ページ目の `boundaryBefore` には3ページ目末尾と4ページ目先頭の判定値（`outgoing`、`incoming`）と、実際の書き出し処理で段落がつながったか（`txtJoined`、`markdownJoined`）が入ります。両ページを一緒に出力した文字列を個別出力の連結と照合します。判定できない場合は該当項目を省略します。
+- `reference` は正解、`observed` は認識結果です。コピー上で継続だけを正解にした `correctedFlags`、さらに挿絵も正解にした `correctedFlagsAndImages` と比較します。原稿やOCR結果は書き換えません。
+- 挿絵が正解・検出とも1枚の場合、`ink` は元画像を8ビットグレーに変換し、濃度値128未満の画素を数えます。800 × 1000の作図座標で正解枠の内側4ポイントより奥を絵柄、外側2ポイントから内側4ポイントまでを外枠として扱います。`darkInterior`、`darkBorder` が各総数、`lostInterior`、`lostBorder` が実際の切り抜きと同じピクセル境界への切り上げ・切り下げ後に外れる数です。この分類は生成スクリプトの白い余白に依存し、実書籍には適用できません。
+
 ### 比較結果の読み方
 
 標準出力は各周・各ページにつき1行のJSONです。比較CLIの記録には本文、推論内容、画像、認証情報を含めません。子プロセスの標準出力にはOCR結果が含まれるため、計測ログには比較CLIの出力だけを保存します。
