@@ -37,16 +37,17 @@ struct Compare {
             }
         }
         let pair = arguments.count == 6 && arguments[5] == "--compare-pair"
+        let book = arguments.count == 6 && arguments[5] == "--compare-book"
         let audit = arguments.count == 5 && arguments[4] == "--audit-synthetic"
         guard (5...6).contains(arguments.count),
-              let experiment = Experiment(rawValue: arguments.count == 6 && !pair ? arguments[5] : ""),
-              arguments.count == 5 || pair || experiment != .standard,
+              let experiment = Experiment(rawValue: arguments.count == 6 && !pair && !book ? arguments[5] : ""),
+              arguments.count == 5 || pair || book || experiment != .standard,
               let rounds = audit ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair]\n       compare-engine worker runtime corpus --audit-synthetic\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair | --compare-book]\n       compare-engine worker runtime corpus --audit-synthetic\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
-        if pair || experiment != .standard {
+        if pair || book || experiment != .standard {
             FileHandle.standardError.write(Data("Metal experiments require an arm64 worker and CLI.\n".utf8))
             exit(2)
         }
@@ -63,7 +64,7 @@ struct Compare {
                 FileHandle.standardError.write(Data("Page-pair comparison requires exactly two fixtures.\n".utf8))
                 exit(2)
             }
-            if audit && corpus.fixtures.map(\.id) != SyntheticAudit.fixtureIDs {
+            if (audit || book) && corpus.fixtures.map(\.id) != SyntheticAudit.fixtureIDs {
                 FileHandle.standardError.write(Data("Use --extended-comparison to generate the six synthetic pages.\n".utf8))
                 exit(2)
             }
@@ -71,6 +72,7 @@ struct Compare {
             if pair && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
+            if book { exit(try BookTrial.run(engines, inputs: pages, directory: directory, rounds: rounds, encoder: encoder)) }
             if pair { exit(try PagePairTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
             if audit {
                 let run = try engines.direct(pages)
