@@ -5,7 +5,7 @@
 int main() {
     using namespace ocr_profile;
     using Decode = MetalProfile::Decode;
-    const MetalProfile::Key key{"MUL_MAT", "iq3_s", {6656, 17920, 1, 1}, {6656, 1, 1, 1}, 1};
+    const MetalProfile::Key key{"MUL_MAT", "iq3_s", {6656, 17920, 1, 1}, {6656, 1, 1, 1}, 1, {"kernel"}, 256};
     metal.reset(false);
     { Decode disabled(metal, true, 1, 8); assert(!metal.sampling()); }
     assert(!metal.select_rows2(6656, 19968));

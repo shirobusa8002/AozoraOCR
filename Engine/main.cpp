@@ -43,17 +43,18 @@ static void validate_request(const std::string & body) {
     }
 }
 
-static json metal_report() {
-    const auto sample = ocr_profile::metal.snapshot();
+static json metal_report(bool tail = false) {
+    const auto sample = ocr_profile::metal.snapshot(tail);
     json groups = json::array();
     for (const auto & [key, total] : sample.groups) {
-        const auto & [op, type, lhs, rhs, nodes] = key;
+        const auto & [op, type, lhs, rhs, nodes, functions, matrix_bytes] = key;
         groups.push_back({{"op", op}, {"sourceType", type},
+                          {"functions", functions}, {"matrixBytes", matrix_bytes},
                           {"lhs", json::array({lhs[0], lhs[1], lhs[2], lhs[3]})},
                           {"rhs", json::array({rhs[0], rhs[1], rhs[2], rhs[3]})},
                           {"nodes", nodes}, {"calls", total.calls}, {"gpuMS", total.ms}});
     }
-    return {{"afterTokens", ocr_profile::MetalProfile::after_tokens},
+    return {{"samples", sample.samples}, {"afterTokens", ocr_profile::MetalProfile::after_tokens},
             {"invalidTimestamps", sample.invalid_timestamps}, {"groups", std::move(groups)}};
 }
 

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace ocr_profile {
 
@@ -34,7 +35,7 @@ inline bool use_xxs_rows2() {
 struct MetalProfile {
     static constexpr int after_tokens = 8;
     using Shape = std::array<int64_t, 4>;
-    using Key = std::tuple<std::string, std::string, Shape, Shape, int>;
+    using Key = std::tuple<std::string, std::string, Shape, Shape, int, std::vector<std::string>, uint64_t>;
     struct Total {
         int calls = 0;
         double ms = 0;

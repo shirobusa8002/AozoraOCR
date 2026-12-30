@@ -113,6 +113,17 @@ if(GGML_METAL)
 
     # Keep the stock shader and cache key for every non-candidate dispatch.
     file(READ "${dir}/ggml-metal-device.m" code)
+    # Carry the compiled entry point through the pipeline cache. Record it
+    # at dispatch, not at compile time or when the encoder only binds it.
+    insert_before(code "    id<MTLComputePipelineState> obj;" "    char * aozora_name;")
+    insert_before(code "        /*.obj  =*/ nil," "        /*.aozora_name =*/ NULL,")
+    insert_before(code "    [pipeline->obj release];" "    free(pipeline->aozora_name);")
+    insert_before(code "        res.pipeline->obj = obj;" "        res.pipeline->aozora_name = strdup(base);")
+    insert_before(code "    id<MTLComputeCommandEncoder> obj;" "    const char * aozora_name;")
+    insert_before(code "    [encoder->obj setComputePipelineState:pipeline.pipeline->obj];"
+        "    encoder->aozora_name = pipeline.pipeline->aozora_name;")
+    insert_before(code "    [encoder->obj dispatchThreadgroups:MTLSizeMake(tg0, tg1, tg2)"
+        "    if (aozora_sampling_decode()) { aozora_dispatch_name(encoder->aozora_name); }")
     insert_before(code "                lib = [device newLibraryWithSource:src options:options error:&error];"
         "                if (kind == GGML_METAL_LIB_MUL_MV && aozora_iq3_rows2_enabled()) {
                     NSString * extended = [aozora_with_iq3_rows2(src, aozora_iq3_xxs_rows2_enabled()) retain];

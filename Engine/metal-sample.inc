@@ -19,6 +19,7 @@ static enum ggml_status aozora_sample_chunk(ggml_metal_t ctx, struct ggml_cgraph
             if (!buffer) { return GGML_STATUS_FAILED; }
             ggml_metal_op_t encoder = ggml_metal_op_init(ctx->dev, buffer, gf, ctx->finfo,
                                                          i, end, ctx->use_concurrency, false, ctx->debug_graph);
+            aozora_begin_op();
             const int consumed = ggml_metal_op_encode(encoder, 0);
             ggml_metal_op_free(encoder);
             if (consumed <= 0) { return GGML_STATUS_FAILED; }
@@ -32,6 +33,7 @@ static enum ggml_status aozora_sample_chunk(ggml_metal_t ctx, struct ggml_cgraph
             const struct ggml_tensor * b = node->src[1];
             aozora_record_gpu(ggml_op_name(node->op), a ? ggml_type_name(a->type) : "none",
                               a ? a->ne : NULL, b ? b->ne : NULL, consumed,
+                              a && node->op == GGML_OP_MUL_MAT ? ggml_nbytes(a) : 0,
                               buffer.GPUStartTime, buffer.GPUEndTime);
             int remaining = consumed;
             while (i < end && remaining > 0) {
