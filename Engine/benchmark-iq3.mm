@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #import "iq3-rows.h"
 #import "iq3-pair.h"
+#import "iq3-mma-fixed.h"
 
 #include <algorithm>
 #include <array>
@@ -71,10 +72,11 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
 // b13743 ggml-metal-device.cpp: both shapes have > 6144 rows and >= 8 K steps.
 // Keep rt1, eight SIMD groups and no fused residual ADD for all tile counts.
 static constexpr int16_t mmaNSG = 8;
-static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path) {
+static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path, bool fixed = false) {
     NSError * error = nil;
     NSString * source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
     if (!source) { throw std::runtime_error(error.localizedDescription.UTF8String); }
+    if (fixed) { source = aozora_fixed_mma_source(source); }
     MTLCompileOptions * options = [MTLCompileOptions new];
     options.preprocessorMacros = @{@"GGML_METAL_EMBED_LIBRARY": @"1"};
     id<MTLLibrary> library = [dev newLibraryWithSource:source options:options error:&error];
@@ -84,7 +86,8 @@ static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path) {
 }
 
 template<typename Block>
-static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary> library, int nt) {
+static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary> library, int nt,
+                                                 int fixedK = 0, int fixedM = 0) {
     if (nt != 1 && nt != 2 && nt != 4) { throw std::runtime_error("Unsupported MMA tile count"); }
     NSError * error = nil;
     MTLFunctionConstantValues * values = [MTLFunctionConstantValues new];
@@ -99,6 +102,10 @@ static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary
     [values setConstantValue:&add type:MTLDataTypeBool atIndex:FC_MUL_MV_MMA + 5];
     NSString * type = Layout<Block>::xxs ? @"iq3_xxs" : @"iq3_s";
     NSString * entry = [NSString stringWithFormat:@"kernel_mul_mv_mma_%@_f32_nt%d_rt1", type, nt];
+    if (fixedK || fixedM) {
+        if (Layout<Block>::xxs || nt != 4) { throw std::runtime_error("Expected IQ3_S nt4"); }
+        entry = aozora_fixed_entry(fixedK, fixedM);
+    }
     id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
     auto state = [dev newComputePipelineStateWithFunction:fn error:&error];
