@@ -245,6 +245,26 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/xxs.jsonl --rounds 3 --pag
 - `sameOutput` はHTTPと4行（`direct`）、`candidateMatchesHTTP` と `candidateMatchesDirect` は2行（`candidate`）と各経路の一致を示します。全組と初回HTTPの安定性を確認し、さらに4行と2行の入力・生成・キャッシュのトークン数が全件一致したときだけ、集計に `paired` が出ます。
 - `paired` では周ごとの生成合計（`generationMS`）、往復合計（`roundMS`）、起動込み（`includingLoadMS`）を比較します。`savedPercent` は各周の（4行の時間 − 2行の時間）÷ 4行の時間 × 100、`medianSavedPercent` はその中央値です。正の値が短縮です。全経路が同じ誤りを返しても比較値は出ます。`accurate` が偽の結果は原因調査に限って使います。
 
+### 2ページ同時生成を比較する
+
+Apple Siliconで上記の専用プロセス、比較CLI、合成2ページを準備します。入力は内容の異なる2ページです。実測中は別のGPU試験を実行しないでください。
+
+```sh
+Scripts/benchmark_iq3.sh --pair
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 3 --compare-pair \
+  > .build/ocr-engine/pair.jsonl
+python3 Scripts/summarize_engine.py .build/ocr-engine/pair.jsonl --rounds 3 --pages 2
+```
+
+単体試験の `serial` は同じコマンドバッファでベクトルを1本ずつ2回実行します。`grid` は既存のMetal関数で2本を一括処理します。`shared` は [実験用の関数](../Engine/iq3-pair.h) で重みの復元を共有し、各ベクトルの積和を別々に保持します。各方式ともSIMDグループ当たり4行です。`median_gpu_us` は2本分のGPU時間、`median_saved_percent` は同じ試行の逐次処理からの短縮率の中央値です。どちらか一方でもビット差が出れば試験は終了コード1を返します。
+
+実モデルは専用プロセスの通常のバッチ処理を使います。各周で逐次と同時の順番を入れ替え、各方式でプロセスを新しく起動します。同時生成のみ `AOZORA_PAGE_PAIR=1` を設定し、独立した2要求を別スロットに渡します。各スロットに8192トークンを確保し、ページごとに出力文法と停止判定を維持します。単体試験の共有関数と2行処理は使用しません。
+
+- 比較ログは1周1行です。`serial` と `pair` の `firstMS` は先頭ページを受け取るまで、`totalMS` は両方を受け取るまでの経過時間です。応答は原稿順に返します。同時処理の各ページの `elapsedMS` は共通の送信開始時点からの累積時間なので合算しません。`loadMS` は起動時間、`peakRSSBytes` は専用プロセスの最大RSSです。
+- `pairedDecodes` は両スロットが生成中の2トークン一括処理の回数です。0または欠落なら試験は無効です。`sameOutput` はページ単位の最終出力と終了理由の一致、`baselineStable` は初周の逐次処理との一致です。出力が変われば集計で短縮率を出しません。正解基準による合否は別に確認します。
+- 入力キャッシュの再利用条件はスロット数によって変わります。時間差は2ページを処理する方式全体の差として読みます。モデルを使わない回帰試験は `Scripts/build_engine_comparison.sh --test` と `python3 -B Scripts/test_summarize_engine.py` です。
+
 ## 挿絵OCRの実モデル試験
 
 オリジナルの図形と縦書き本文を使う合成原稿は、`swift Scripts/generate_illustration_fixture.swift /tmp/aozora-illustrations`で生成します。上記のOCR検証CLIをビルドし、`mixed.png`と`illustration.png`をそれぞれ入力してください。`--output`を指定すると、登録した挿絵を含むプロジェクトの保存・再読込を検査し、TXT・Markdown・PNGを出力します。
