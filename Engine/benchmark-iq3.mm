@@ -68,7 +68,39 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     return state;
 }
 
-enum class Dispatch { single, sequential, grid, fused };
+// b13743 ggml-metal-device.cpp: 19968 > 6144 rows, 6656/64 >= 8 K steps.
+// Only the observed generic IQ3_XXS nt4_rt1, no fused residual ADD.
+static constexpr int16_t mmaNSG = 8;
+static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, NSString * path) {
+    NSError * error = nil;
+    NSString * source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
+    if (!source) { throw std::runtime_error(error.localizedDescription.UTF8String); }
+    MTLCompileOptions * options = [MTLCompileOptions new];
+    options.preprocessorMacros = @{@"GGML_METAL_EMBED_LIBRARY": @"1"};
+    id<MTLLibrary> library = [dev newLibraryWithSource:source options:options error:&error];
+    if (!library) { throw std::runtime_error(error.localizedDescription.UTF8String); }
+
+    MTLFunctionConstantValues * values = [MTLFunctionConstantValues new];
+    int16_t nsg = mmaNSG, one = 1;
+    int32_t ne00 = 0; // generic kernel uses args.ne00
+    bool add = false;
+    [values setConstantValue:&nsg type:MTLDataTypeShort atIndex:FC_MUL_MV_MMA];
+    for (int i : {1, 2, 3}) {
+        [values setConstantValue:&one type:MTLDataTypeShort atIndex:FC_MUL_MV_MMA + i];
+    }
+    [values setConstantValue:&ne00 type:MTLDataTypeInt atIndex:FC_MUL_MV_MMA + 4];
+    [values setConstantValue:&add type:MTLDataTypeBool atIndex:FC_MUL_MV_MMA + 5];
+    NSString * entry = @"kernel_mul_mv_mma_iq3_xxs_f32_nt4_rt1";
+    id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
+    if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
+    auto state = [dev newComputePipelineStateWithFunction:fn error:&error];
+    if (!state || state.threadExecutionWidth != 32 || state.maxTotalThreadsPerThreadgroup < 32 * mmaNSG) {
+        throw std::runtime_error("Cannot reproduce eight SIMD groups for IQ3_XXS MMA");
+    }
+    return state;
+}
+
+enum class Dispatch { single, sequential, grid, fused, mma };
 
 template<typename Block>
 struct Problem {
@@ -95,7 +127,11 @@ struct Problem {
 
     double measure(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state, int rows,
                    Dispatch mode = Dispatch::single) {
-        const int count = mode == Dispatch::grid || mode == Dispatch::fused ? 2 : 1;
+        const bool mma = mode == Dispatch::mma;
+        if (mma && (!Layout<Block>::xxs || k != 6656 || m != 19968)) {
+            throw std::runtime_error("Unexpected MMA shape or type");
+        }
+        const int count = mode == Dispatch::grid || mode == Dispatch::fused || mma ? 2 : 1;
         const int calls = mode == Dispatch::sequential ? 2 : 1;
         const uint64_t step = k * sizeof(float);
         if (input.length != step * count * calls || output.length != m * sizeof(float) * count * calls) {
@@ -112,15 +148,27 @@ struct Problem {
         id<MTLComputeCommandEncoder> enc = [buffer computeCommandEncoder];
         if (!enc) { throw std::runtime_error("No Metal encoder"); }
         [enc setComputePipelineState:state];
-        [enc setBytes:&args length:sizeof(args) atIndex:0];
+        if (mma) {
+            ggml_metal_kargs_mul_mv_ext ext = {
+                k, m, 1, sizeof(Block), stride, matrix.length, matrix.length,
+                k, count, 1, sizeof(float), step, step * count, step * count, m, count, 1, 1
+            };
+            [enc setBytes:&ext length:sizeof(ext) atIndex:0];
+            [enc setBuffer:output offset:0 atIndex:4];
+        } else {
+            [enc setBytes:&args length:sizeof(args) atIndex:0];
+        }
         [enc setBuffer:matrix offset:0 atIndex:1];
-        [enc setThreadgroupMemoryLength:Layout<Block>::scratch atIndex:0];
+        const int nsg = mma ? mmaNSG : Layout<Block>::nsg;
+        const int tileRows = mma ? 8 * 4 : rows * nsg;
+        const int scratch = mma ? nsg * 4 * 8 * 8 * sizeof(float) : Layout<Block>::scratch;
+        [enc setThreadgroupMemoryLength:scratch atIndex:0];
         // Give both baseline launches one command buffer and one GPU timing interval.
         for (int i = 0; i < calls; ++i) {
             [enc setBuffer:input offset:i * step atIndex:2];
             [enc setBuffer:output offset:i * m * sizeof(float) atIndex:3];
-            [enc dispatchThreadgroups:MTLSizeMake(m / (rows * Layout<Block>::nsg), mode == Dispatch::grid ? 2 : 1, 1)
-                threadsPerThreadgroup:MTLSizeMake(32, Layout<Block>::nsg, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake(m / tileRows, mode == Dispatch::grid ? 2 : 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(32, nsg, 1)];
         }
         [enc endEncoding];
         [buffer commit];
