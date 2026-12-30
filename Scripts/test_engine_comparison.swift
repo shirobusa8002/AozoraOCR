@@ -96,6 +96,30 @@ import Foundation
         precondition(!mismatch.accepted && mismatch.illustrationDifferences == [.bounds])
     }
 
+    static func checkCorpus(_ corpus: RuntimeRegressionCorpus) throws {
+        let fixture = corpus.fixtures[0]
+        var first = fixture.expected
+        first.continuesToNextPage = true
+        first.illustrations = [.init(x: 0, y: 0, width: 1, height: 1, beforeBlock: 0, description: "private")]
+        var second = fixture.expected
+        second.continuesFromPreviousPage = true
+        second.illustrations = [.init(x: 0, y: 0, width: 1, height: 1, beforeBlock: 100, description: "")]
+        let fixtures = [first, second, fixture.expected, second].enumerated().map { index, expected in
+            RuntimeRegressionCorpus.Fixture(id: "private-\(index)", image: fixture.image,
+                                            maximumCharacterErrors: 0, expected: expected)
+        }
+        let repeated = RuntimeRegressionCorpus(directory: corpus.directory, fixtures: fixtures, fingerprint: "")
+        let inspection = try CorpusInspection(repeated)
+        precondition(inspection.pages == 4 && inspection.distinctPreparedImages == 1)
+        precondition(!inspection.meetsThirtyImageMinimum && inspection.duplicateOf == [[2, 1], [3, 1], [4, 1]])
+        precondition(inspection.adjacentContinuations == 1 && inspection.adjacentBreaks == 1)
+        precondition(inspection.inconsistentAfterPages == [3] && inspection.invalidIllustrationsOnPages == [2, 4])
+        precondition(inspection.pagesWithReference["mixedIllustration"] == 3)
+        precondition(inspection.pagesWithReference["ruby"] == 4 && inspection.pagesWithReference["blank"] == 0)
+        let report = String(decoding: try JSONEncoder().encode(inspection), as: UTF8.self)
+        precondition(!report.contains("private") && !report.contains(fixture.image))
+    }
+
     static func checkTrials(_ page: FrozenPage) throws {
         let order = (1...6).map { Experiment.controlled.order(round: $0) }
         precondition(Set(order).count == 6)
@@ -190,7 +214,9 @@ import Foundation
             return
         }
         let directory = URL(fileURLWithPath: "AozoraOCR/Resources/RuntimeFixtures")
-        let fixture = try RuntimeRegressionCorpus.load(directory: directory).fixtures[0]
+        let corpus = try RuntimeRegressionCorpus.load(directory: directory)
+        try checkCorpus(corpus)
+        let fixture = corpus.fixtures[0]
         try checkScoring(fixture)
         let runtime = URL(fileURLWithPath: ".build/inference/runtime")
         let manifest = try RuntimeManifest.load(from: runtime)

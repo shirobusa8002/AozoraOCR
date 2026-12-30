@@ -11,5 +11,5 @@ swiftc -O -parse-as-library -swift-version 6 -module-cache-path "$PWD/.build/ocr
     AozoraOCR/Models/*.swift AozoraOCR/Services/ImageProcessing/*.swift \
     AozoraOCR/Services/OCR/*.swift AozoraOCR/Services/Runtime/*.swift \
     AozoraOCR/Services/Export/*.swift AozoraOCR/Persistence/ProjectStore.swift \
-    Scripts/EngineComparison/{Backends,Measurement,Trial}.swift "$main" -lsqlite3 -o "$output"
+    Scripts/EngineComparison/{Backends,CorpusInspection,Measurement,Trial}.swift "$main" -lsqlite3 -o "$output"
 if [[ "${1:-}" == --test ]]; then "$output"; fi

@@ -6,11 +6,25 @@ struct Compare {
     static func main() async {
         signal(SIGPIPE, SIG_IGN)
         let arguments = CommandLine.arguments
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        if arguments.count == 3 && arguments[1] == "--inspect-corpus" {
+            do {
+                let directory = URL(fileURLWithPath: arguments[2], isDirectory: true)
+                let corpus = try RuntimeRegressionCorpus.load(directory: directory)
+                let inspection = try CorpusInspection(corpus)
+                try FileHandle.standardOutput.write(contentsOf: encoder.encode(inspection) + Data([10]))
+                return
+            } catch {
+                FileHandle.standardError.write(Data("Failed to inspect corpus. Check references and images.\n".utf8))
+                exit(2)
+            }
+        }
         guard (5...6).contains(arguments.count),
               let experiment = Experiment(rawValue: arguments.count == 6 ? arguments[5] : ""),
               arguments.count == 5 || experiment != .standard,
               let rounds = Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3]\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3]\n       compare-engine --inspect-corpus corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
@@ -33,8 +47,6 @@ struct Compare {
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             var firstBaseline: [Reply]?
             var equivalent = true, accurate = true
             for round in 1...rounds {
