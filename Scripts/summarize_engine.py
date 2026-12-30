@@ -224,7 +224,37 @@ def summarize_book(rows, rounds):
     return summary
 
 
+def summarize_pair_profile(row):
+    for key in ("sameOutput", "accepted"):
+        require(len(row[key]) == 2 and all(type(flag) is bool for flag in row[key]))
+    require(len(row["bodySHA256"]) == 2 and len(set(row["bodySHA256"])) == 2)
+    require(all(re.fullmatch("[0-9a-f]{64}", h) for h in row["bodySHA256"]))
+    require(len(row["generatedTokens"]) == 2 and all(type(n) is int and n > 0 for n in row["generatedTokens"]))
+    profile = row["profile"]
+    summary = dict(mode="profile-pair", equivalent=all(row["sameOutput"]), accurate=all(row["accepted"]),
+                   generatedTokens=row["generatedTokens"])
+    for phase, count, width in (("both", row["pairedDecodes"], 2), ("tail", profile["tailDecodes"], 1)):
+        require(type(count) is int and count >= 9)
+        sample = profile[phase]
+        steps = [n for n in (9, 25, 41) if n <= count]
+        require(type(sample["samples"]) is int and sample["samples"] == len(steps))
+        result = rank_sample(sample)
+        matrices = [g for g in result["groups"] if g["op"] == "MUL_MAT"]
+        require(matrices and all(g["rhs"][1] == width and g["matrixBytes"] > 0 and
+                                 g["functions"] and "unknown" not in g["functions"] for g in matrices))
+        result.update(decodeSteps=count, sampledSteps=steps, tokensPerStep=width,
+                      meanStepMS=result["sampledMS"]/len(steps),
+                      matrixMS=sum(g["gpuMS"] for g in matrices),
+                      matrixBytesPerStep=sum(g["calls"]*g["matrixBytes"] for g in matrices)/len(steps),
+                      dispatches=sum(g["calls"]*len(g["functions"]) for g in result["groups"]))
+        summary[phase] = result
+    return summary
+
+
 def summarize(rows, rounds, pages):
+    if rows and "profile" in rows[0]:
+        require(len(rows) == rounds == 1 and pages == 2)
+        return summarize_pair_profile(rows[0])
     if rows and "schedule" in rows[0]:
         require(1 <= rounds <= 100 and pages == 6)
         return summarize_book(rows, rounds)
@@ -332,6 +362,11 @@ def rank_sample(sample):
         for name in ("calls", "nodes"):
             require(type(group[name]) is int and group[name] > 0)
         groups.append({key: group[key] for key in ("op", "sourceType", "lhs", "rhs", "nodes", "calls", "gpuMS")})
+        if "functions" in group or "matrixBytes" in group:
+            names, size = group["functions"], group["matrixBytes"]
+            require(isinstance(names, list) and all(re.fullmatch("[A-Za-z0-9_]+", n) for n in names))
+            require(type(size) is int and size >= 0)
+            groups[-1].update(functions=names, matrixBytes=size)
         key = op + "/" + source
         totals[key] = totals.get(key, 0) + duration
     return dict(sampledMS=sum(totals.values()),

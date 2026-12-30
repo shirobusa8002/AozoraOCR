@@ -261,6 +261,27 @@ class SummaryTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 summarize([dict(row, **change)], 1, 2)
 
+    def test_pair_profile_keeps_function_sequences_and_separate_phases(self):
+        def sample(width):
+            group = dict(op="MUL_MAT", sourceType="iq3_xxs", lhs=[256, 16, 1, 1], rhs=[256, width, 1, 1],
+                         functions=["kernel_a", "kernel_b"], matrixBytes=1568, calls=6, nodes=1, gpuMS=12)
+            return dict(afterTokens=8, samples=3, invalidTimestamps=0, groups=[group])
+        row = dict(profile=dict(both=sample(2), tail=sample(1), tailDecodes=41), pairedDecodes=45,
+                   sameOutput=[True]*2, accepted=[True, False], generatedTokens=[88, 46], bodySHA256=["a"*64,"b"*64])
+        result = summarize([row], 1, 2)
+        self.assertTrue(result["equivalent"] and not result["accurate"])
+        self.assertEqual(result["both"]["dispatches"], 12)
+        self.assertEqual(result["both"]["matrixBytesPerStep"], 3136)
+        self.assertEqual(result["both"]["meanStepMS"], 4)
+        self.assertEqual(result["tail"]["sampledSteps"], [9,25,41])
+        self.assertNotIn("paired", result)
+        for profile in [dict(both=sample(1)), dict(tail=sample(2)), dict(tailDecodes=40)]:
+            with self.assertRaises(ValueError):
+                summarize([dict(row, profile=dict(row["profile"], **profile))], 1, 2)
+        row["profile"]["both"]["groups"][0]["functions"] = ["untrusted text"]
+        with self.assertRaises(ValueError):
+            summarize([row], 1, 2)
+
     def test_gpu_diagnostic_never_scores_latency_or_echoes_content(self):
         group = dict(op="MUL_MAT", sourceType="iq3_s", lhs=[4, 8, 1, 1], rhs=[4, 1, 1, 1],
                      nodes=1, calls=3, gpuMS=2, content="private")
