@@ -290,6 +290,35 @@ python3 -B Scripts/summarize_engine.py .build/ocr-engine/book.jsonl --rounds 3 -
 - `groupSizes` はグループの枚数、`pairedDecodes` は2枚のグループごとの同時生成回数です。比較では正の回数を必須とし、実行中に片方だけが終了しても、もう一方の結果が届くまで待ちます。パイプ切断や順序違反の場合は当該方式の未完の行を出力しません。
 - 集計は全方式の全出力が基準と一致した場合に、各方式の逐次に対する同一周内の短縮率を出します。不一致時も `matchesByPage`、`qualityByPage` と時間の実測値を確認できます。欠落したログを少ない周回数に読み替えて採否を決めないでください。
 
+### IQ3_XXSの共有関数とMMAを直接比較する
+
+Apple Siliconで `Scripts/build_ocr_engine.sh` を実行した後、他のGPU試験を止めて以下を実行します。出力先には新しい作業用ディレクトリを使います。
+
+```sh
+(
+  set -e
+  dir=$(mktemp -d .build/iq3-mma.XXXXXX)
+  echo "$dir"
+  for round in 1 2 3; do
+    rc=0
+    Scripts/benchmark_iq3.sh --pair-mma > "$dir/$round.csv" || rc=$?
+    echo "round=$round exit=$rc"
+    case "$rc" in
+      0|1) test "$(wc -l < "$dir/$round.csv")" -eq 55 ;;
+      *) exit "$rc" ;;
+    esac
+  done
+)
+```
+
+[単体試験](../Engine/benchmark-iq3.mm)は生成済みの `ggml-metal-embed-mul_mv_mma.metal` から実測した関数を読み込みます。b13743の対象形状に合わせ、8 SIMDグループ、32 × 8スレッド、624 × 1グループ、共有メモリ8192バイト、加算融合なしで起動します。8グループを使えない端末では停止します。共有関数は従来の `--pair` と同じ実装です。
+
+各周とも固定シードの合成重み1組と右入力3組を使用します。入力ごとに各関数を初回照合後に18回ずつ予熱し、先に実行する関数を交互に変えて18回ずつ計測します。出力は毎回初期化し、各関数の初回結果と全ビット照合します。1行が同じ入力の2関数の測定対です。
+
+- `mma_us` と `shared_us` は2ベクトル分のGPU時間です。短縮率は行ごとに `100 * (mma_us - shared_us) / mma_us` を計算し、54行の中央値を取ります。
+- `different_f32` は39,936個の出力中でビットが異なる要素数、`max_abs` は最大絶対差、`relative_l2` は差のL2ノルムをMMA出力のL2ノルムで割った値です。同じ入力の18行では初回照合の値を繰り返します。
+- 終了コード0は全ビット一致、1はMMAとの不一致、2は計測失敗です。非有限値、出力の再現失敗、共有関数と従来の `grid` の不一致も計測失敗です。1の場合も速度は集計できますが、実モデル試験に進む条件を満たしません。
+
 ### 2トークン生成のMetal診断
 
 Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成2ページの準備を済ませてから実行します。試行回数の引数は付けません。
