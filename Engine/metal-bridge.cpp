@@ -7,7 +7,11 @@ extern "C" bool aozora_sampling_decode() {
 }
 
 extern "C" bool aozora_iq3_rows2_enabled() {
-    return ocr_profile::use_rows2();
+    return ocr_profile::use_rows2() || ocr_profile::use_xxs_rows2();
+}
+
+extern "C" bool aozora_iq3_xxs_rows2_enabled() {
+    return ocr_profile::use_xxs_rows2();
 }
 
 extern "C" void aozora_record_gpu(const char * op, const char * type, const int64_t * lhs,

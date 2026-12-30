@@ -85,6 +85,8 @@ static json infer(server_routes & routes, std::string body, bool profile_metal) 
     }
     if (ocr_profile::use_rows2()) {
         reply["iq3Rows2Calls"] = ocr_profile::metal.rows2_calls.load();
+    } else if (ocr_profile::use_xxs_rows2()) {
+        reply["iq3XXSRows2Calls"] = ocr_profile::metal.rows2_calls.load();
     }
     return reply;
 }

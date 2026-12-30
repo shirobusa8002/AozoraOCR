@@ -21,6 +21,14 @@ inline bool use_rows2() {
     return enabled;
 }
 
+inline bool use_xxs_rows2() {
+    static const bool enabled = [] {
+        const char * value = std::getenv("AOZORA_IQ3_ROWS2");
+        return value && std::strcmp(value, "xxs") == 0;
+    }();
+    return enabled;
+}
+
 // One server slot. Only sample the single-token decode after eight generated
 // tokens, never a prompt tail, an image batch or model warmup.
 struct MetalProfile {
@@ -55,11 +63,11 @@ struct MetalProfile {
 
     bool sampling() const { return active.load(); }
 
-    bool select_rows2(int columns, int rows) {
-        if (!use_rows2() || !single_token ||
-            !((columns == 6656 && rows == 19968) || (columns == 19968 && rows == 6656))) {
-            return false;
-        }
+    bool select_rows2(int columns, int rows, bool xxs = false) {
+        if (!(xxs ? use_xxs_rows2() : use_rows2()) || !single_token) { return false; }
+        const bool forward = columns == 6656 && rows == 19968;
+        const bool reverse = columns == 19968 && rows == 6656;
+        if (!forward && (xxs || !reverse)) { return false; }
         ++rows2_calls;
         return true;
     }

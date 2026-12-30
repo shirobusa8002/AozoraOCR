@@ -105,7 +105,7 @@ if(GGML_METAL)
     file(READ "${dir}/ggml-metal-device.m" code)
     insert_before(code "                lib = [device newLibraryWithSource:src options:options error:&error];"
         "                if (kind == GGML_METAL_LIB_MUL_MV && aozora_iq3_rows2_enabled()) {
-                    NSString * extended = [aozora_with_iq3_rows2(src, false) retain];
+                    NSString * extended = [aozora_with_iq3_rows2(src, aozora_iq3_xxs_rows2_enabled()) retain];
                     [src release];
                     src = extended;
                 }")
@@ -117,9 +117,9 @@ if(GGML_METAL)
 
     file(READ "${dir}/ggml-metal-device.cpp" code)
     insert_before(code "    snprintf(base, 256, \"kernel_mul_mv_%s_%s%s\","
-        "    if (tsrc0 == GGML_TYPE_IQ3_S && tsrc1 == GGML_TYPE_F32 && !split &&
+        "    if ((tsrc0 == GGML_TYPE_IQ3_S || tsrc0 == GGML_TYPE_IQ3_XXS) && tsrc1 == GGML_TYPE_F32 && !split &&
             ne02 == 1 && ne03 == 1 && ne11 == 1 && ne12 == 1 && ne13 == 1 &&
-            ocr_profile::metal.select_rows2(ne00, ne01)) {
+            ocr_profile::metal.select_rows2(ne00, ne01, tsrc0 == GGML_TYPE_IQ3_XXS)) {
         nr0 = 2;
         suffix = \"_rows2\";
     }")
