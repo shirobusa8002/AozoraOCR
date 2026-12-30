@@ -100,6 +100,33 @@ if(GGML_METAL)
     file(GENERATE OUTPUT "${copy}" CONTENT "${code}")
     list(REMOVE_ITEM files ggml-metal-context.m)
     list(APPEND files "${copy}" "${CMAKE_CURRENT_SOURCE_DIR}/metal-bridge.cpp")
+
+    # Keep the stock shader and cache key for every non-candidate dispatch.
+    file(READ "${dir}/ggml-metal-device.m" code)
+    insert_before(code "                lib = [device newLibraryWithSource:src options:options error:&error];"
+        "                if (kind == GGML_METAL_LIB_MUL_MV && aozora_iq3_rows2_enabled()) {
+                    NSString * extended = [aozora_with_iq3_rows2(src) retain];
+                    [src release];
+                    src = extended;
+                }")
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-ggml-metal-device.m")
+    file(GENERATE OUTPUT "${copy}" CONTENT
+        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-bridge.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/iq3-rows.h\"\n${code}")
+    list(REMOVE_ITEM files ggml-metal-device.m)
+    list(APPEND files "${copy}")
+
+    file(READ "${dir}/ggml-metal-device.cpp" code)
+    insert_before(code "    snprintf(base, 256, \"kernel_mul_mv_%s_%s%s\","
+        "    if (tsrc0 == GGML_TYPE_IQ3_S && tsrc1 == GGML_TYPE_F32 && !split &&
+            ne02 == 1 && ne03 == 1 && ne11 == 1 && ne12 == 1 && ne13 == 1 &&
+            ocr_profile::metal.select_rows2(ne00, ne01)) {
+        nr0 = 2;
+        suffix = \"_rows2\";
+    }")
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-ggml-metal-device.cpp")
+    file(GENERATE OUTPUT "${copy}" CONTENT "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-profile.h\"\n${code}")
+    list(REMOVE_ITEM files ggml-metal-device.cpp)
+    list(APPEND files "${copy}")
     set_property(TARGET ggml-metal PROPERTY SOURCES "${files}")
     target_include_directories(ggml-metal PRIVATE "${dir}")
 endif()

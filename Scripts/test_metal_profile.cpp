@@ -8,9 +8,19 @@ int main() {
     const MetalProfile::Key key{"MUL_MAT", "iq3_s", {6656, 17920, 1, 1}, {6656, 1, 1, 1}, 1};
     metal.reset(false);
     { Decode disabled(metal, true, 1, 8); assert(!metal.sampling()); }
+    assert(!metal.select_rows2(6656, 19968));
+    {
+        Decode single(metal, true, 1, 9);
+        assert(!metal.sampling());
+        assert(metal.select_rows2(6656, 19968) == use_rows2());
+        assert(metal.select_rows2(19968, 6656) == use_rows2());
+        assert(!metal.select_rows2(4096, 6656));
+    }
+    assert(metal.rows2_calls == (use_rows2() ? 2 : 0));
     metal.reset(true);
-    { Decode prompt(metal, false, 1, 8); assert(!metal.sampling()); }
-    { Decode batch(metal, true, 2, 8); assert(!metal.sampling()); }
+    assert(metal.rows2_calls == 0);
+    { Decode prompt(metal, false, 1, 8); assert(!metal.sampling() && !metal.select_rows2(6656, 19968)); }
+    { Decode batch(metal, true, 2, 8); assert(!metal.sampling() && !metal.select_rows2(6656, 19968)); }
     { Decode early(metal, true, 1, 7); assert(!metal.sampling()); }
     {
         Decode sample(metal, true, 1, 8);

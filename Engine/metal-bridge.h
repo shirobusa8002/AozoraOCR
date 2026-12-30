@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 bool aozora_sampling_decode(void);
+bool aozora_iq3_rows2_enabled(void);
 void aozora_record_gpu(const char * op, const char * type, const int64_t * lhs, const int64_t * rhs,
                        int fused, double start, double end);
 

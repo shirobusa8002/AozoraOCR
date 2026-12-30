@@ -4,12 +4,22 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
 #include <tuple>
 
 namespace ocr_profile {
+
+inline bool use_rows2() {
+    static const bool enabled = [] {
+        const char * value = std::getenv("AOZORA_IQ3_ROWS2");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return enabled;
+}
 
 // One server slot. Only sample the single-token decode after eight generated
 // tokens, never a prompt tail, an image batch or model warmup.
@@ -29,19 +39,32 @@ struct MetalProfile {
     void reset(bool enabled) {
         std::lock_guard<std::mutex> guard(lock);
         report = {};
+        rows2_calls = 0;
         requested = enabled;
     }
 
     struct Decode {
         MetalProfile & profile;
         Decode(MetalProfile & p, bool generating, int batch, int generated) : profile(p) {
+            profile.single_token = generating && batch == 1;
             profile.active = profile.requested && generating && batch == 1 && generated == after_tokens;
         }
-        ~Decode() { profile.active = false; }
+        ~Decode() { profile.active = false; profile.single_token = false; }
         Decode(const Decode &) = delete;
     };
 
     bool sampling() const { return active.load(); }
+
+    bool select_rows2(int columns, int rows) {
+        if (!use_rows2() || !single_token ||
+            !((columns == 6656 && rows == 19968) || (columns == 19968 && rows == 6656))) {
+            return false;
+        }
+        ++rows2_calls;
+        return true;
+    }
+
+    std::atomic<int64_t> rows2_calls{0};
 
     void record(const Key & key, double start, double end) {
         std::lock_guard<std::mutex> guard(lock);
@@ -63,6 +86,7 @@ struct MetalProfile {
 private:
     std::atomic<bool> requested{false};
     std::atomic<bool> active{false};
+    std::atomic<bool> single_token{false};
     std::mutex lock;
     Report report;
 };
