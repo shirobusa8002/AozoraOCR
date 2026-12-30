@@ -13,6 +13,72 @@ import Foundation
         return try Reply.http(data, elapsed: 36)
     }
 
+    static func checkSyntheticInk() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let generator = Process()
+        generator.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+        generator.arguments = ["-module-cache-path", ".build/ocr-engine/modules",
+                               "Scripts/generate_illustration_fixture.swift", directory.path, "--extended-comparison"]
+        generator.standardOutput = FileHandle.nullDevice
+        try generator.run()
+        generator.waitUntilExit()
+        precondition(generator.terminationStatus == 0)
+        let corpus = try RuntimeRegressionCorpus.load(directory: directory)
+        precondition(corpus.fixtures.map(\.id) == SyntheticAudit.fixtureIDs)
+        let fixture = corpus.fixtures[5]
+        let frame = fixture.expected.illustrations![0].rect
+        func check(_ rect: CGRect) throws -> InkAudit {
+            try InkAudit(source: directory.appendingPathComponent(fixture.image), expected: frame, observed: rect)!
+        }
+        let full = try check(CGRect(x: 0, y: 0, width: 1, height: 1))
+        precondition(full.darkInterior > 0 && full.darkBorder > 0 && full.lostInterior == 0 && full.lostBorder == 0)
+        let inset = try check(frame.insetBy(dx: frame.width * 0.02, dy: frame.height * 0.02))
+        precondition(inset.lostInterior == 0 && inset.lostBorder == full.darkBorder)
+        // Water lines at the bottom and the sun at the top make this asymmetric.
+        let topHalf = try check(CGRect(x: 0, y: 0, width: 1, height: 0.5))
+        precondition(topHalf.lostInterior > full.darkInterior / 2 && topHalf.lostInterior < full.darkInterior)
+    }
+
+    static func checkQualityAudit() throws {
+        let marked = "時計［＃「時計」に傍点］"
+        let start = OCRResult(pageType: .body, blocks: [.init(type: .paragraph, text: "時計と" + marked + "の")],
+                              continuesToNextPage: true, illustrations: [])
+        let end = OCRResult(pageType: .body, blocks: [.init(type: .paragraph, text: "針。")],
+                            continuesFromPreviousPage: true, illustrations: [])
+        let reference = RuntimeRegressionCorpus.Fixture(id: "test", image: "test.png",
+                                                       maximumCharacterErrors: 0, expected: start)
+        var actual = start
+        actual.blocks[0].text = marked + "と時計の"
+        let moved = try TextAudit(reference: reference, result: actual)
+        precondition(moved.bodyErrors == 0 && moved.expectedMarks == 1 && moved.matchedMarks == 0 && moved.extraMarks == 1)
+        actual.blocks[0].text = "時計と" + marked + "を"
+        let typo = try TextAudit(reference: reference, result: actual)
+        precondition(typo.bodyErrors == 1 && typo.matchedMarks == 1 && typo.extraMarks == 0)
+        actual.blocks[0].text = "時計と時計の"
+        actual.illustrations = [.init(x: 0, y: 0, width: 1, height: 1, beforeBlock: 0, description: "private")]
+        let missing = try TextAudit(reference: reference, result: actual)
+        precondition(missing.bodyErrors == 0 && missing.bodyLength == 6 && missing.matchedMarks == 0)
+        precondition(missing.expectedImages == 0 && missing.detectedImages == 1)
+        let strict = try Measurement(reply(String(decoding: JSONEncoder().encode(actual), as: UTF8.self)), fixture: reference)
+        precondition(!strict.accepted && strict.metric?.characterErrors == 10)
+
+        let urls = [URL(fileURLWithPath: "a.png"), URL(fileURLWithPath: "b.png")]
+        actual.continuesToNextPage = false
+        let audit = BoundaryAudit(expected: [start, end], actual: [actual, end], sources: urls)!
+        precondition(!audit.outgoing && audit.incoming)
+        precondition(audit.reference.txtJoined == true && audit.reference.markdownJoined == true)
+        precondition(audit.observed.txtJoined == false && audit.observed.markdownJoined == false)
+        precondition(audit.correctedFlags.txtJoined == false && audit.correctedFlags.markdownJoined == false)
+        precondition(audit.correctedFlagsAndImages.txtJoined == true && audit.correctedFlagsAndImages.markdownJoined == true)
+        actual.illustrations = []
+        let flags = BoundaryAudit(expected: [start, end], actual: [actual, end], sources: urls)!
+        precondition(flags.observed.txtJoined == false && flags.correctedFlags.txtJoined == true)
+        let data = try JSONEncoder().encode(audit)
+        precondition(!String(decoding: data, as: UTF8.self).contains("private"))
+    }
+
     static func checkScoring(_ fixture: RuntimeRegressionCorpus.Fixture) throws {
         func encode(_ value: OCRResult) throws -> String {
             String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
@@ -233,6 +299,8 @@ import Foundation
         let directory = URL(fileURLWithPath: "AozoraOCR/Resources/RuntimeFixtures")
         let corpus = try RuntimeRegressionCorpus.load(directory: directory)
         try checkCorpus(corpus)
+        try checkQualityAudit()
+        try checkSyntheticInk()
         let fixture = corpus.fixtures[0]
         try checkScoring(fixture)
         let runtime = URL(fileURLWithPath: ".build/inference/runtime")
