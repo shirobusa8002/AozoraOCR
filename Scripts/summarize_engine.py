@@ -110,7 +110,53 @@ def page_quality(measurements):
                 failedChecks=dict(counts), illustrationDifferences=dict(illustrations))
 
 
+def summarize_pairs(rows, rounds):
+    require(len(rows) == rounds)
+    first = rows[0]["bodySHA256"]
+    require(isinstance(first, list) and len(first) == 2 and first[0] != first[1])
+    require(all(re.fullmatch("[0-9a-f]{64}", digest) for digest in first))
+    equivalent, accurate = True, True
+    for i, row in enumerate(rows):
+        require(row["round"] == i + 1 and row["pairFirst"] is bool(i % 2))
+        require(row["bodySHA256"] == first)
+        require(type(row["pairedDecodes"]) is int and row["pairedDecodes"] > 0)
+        for key in ("baselineStable", "sameOutput"):
+            flags = row[key]
+            require(isinstance(flags, list) and len(flags) == 2 and all(type(v) is bool for v in flags))
+            equivalent &= all(flags)
+        require(i or all(row["baselineStable"]))
+        for name in ("serial", "pair"):
+            run = row[name]
+            require(positive(run["firstMS"]) <= positive(run["totalMS"]))
+            positive(run["loadMS"])
+            positive(run["peakRSSBytes"])
+            require(len(run["pages"]) == 2)
+            for page in run["pages"]:
+                require(type(page["accepted"]) is bool)
+                accurate &= page["accepted"]
+                require(not DISPATCH_FIELDS.intersection(page) and "metal" not in page)
+            a, b = [positive(p["elapsedMS"]) for p in run["pages"]]
+            require(a == run["firstMS"] and run["totalMS"] == (a + b if name == "serial" else b))
+    summary = dict(mode="compare-pair", rounds=rounds, pages=2, equivalent=equivalent, accurate=accurate,
+                   pairedDecodes=[r["pairedDecodes"] for r in rows])
+    for name in ("serial", "pair"):
+        runs = [row[name] for row in rows]
+        summary[name] = dict(firstMS=[r["firstMS"] for r in runs], totalMS=[r["totalMS"] for r in runs],
+                             includingLoadMS=[r["totalMS"] + r["loadMS"] for r in runs],
+                             peakRSSBytes=max(r["peakRSSBytes"] for r in runs),
+                             qualityByPage=[page_quality([r["pages"][p] for r in runs]) for p in range(2)])
+    # Cache reuse differs between one and two slots. Report end-to-end times
+    # only, without attributing differences to individual GPU operations.
+    if equivalent:
+        summary["paired"] = {key: paired_stats(summary["serial"][key], summary["pair"][key])
+                             for key in ("firstMS", "totalMS", "includingLoadMS")}
+    return summary
+
+
 def summarize(rows, rounds, pages):
+    if rows and "pairedDecodes" in rows[0]:
+        require(1 <= rounds <= 100 and pages == 2)
+        return summarize_pairs(rows, rounds)
     require(1 <= rounds <= 100 and pages > 0 and len(rows) == rounds * pages)
     controlled = "candidate" in rows[0]
     backends = ("http", "direct", "candidate") if controlled else ("http", "direct")

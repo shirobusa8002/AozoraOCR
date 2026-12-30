@@ -197,6 +197,22 @@ class SummaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.rows, 3, 2)
 
+    def test_page_pair_uses_delivery_time_and_rejects_missing_work(self):
+        self.controlled()
+        def result(first, last, total):
+            return dict(firstMS=first, totalMS=total, peakRSSBytes=12, loadMS=1,
+                        pages=[dict(row["direct"], elapsedMS=ms) for row, ms in zip(self.rows, (first, last))])
+        row = dict(round=1, pairFirst=False, pairedDecodes=5, bodySHA256=["a"*64, "b"*64],
+                   serial=result(4, 6, 10), pair=result(7, 8, 8), sameOutput=[True, True], baselineStable=[True, True])
+        summary = summarize([row], 1, 2)
+        self.assertEqual(summary["paired"]["firstMS"]["medianSavedPercent"], -75)
+        self.assertEqual(summary["paired"]["totalMS"]["medianSavedPercent"], 20)
+        self.assertNotIn("paired", summarize([dict(row, sameOutput=[True, False])], 1, 2))
+        for change in [dict(pairFirst=True), dict(pairedDecodes=0), dict(pair=result(7, 8, 15)),
+                       dict(bodySHA256=["a"*64]*2), dict(sameOutput=[True])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize([dict(row, **change)], 1, 2)
+
     def test_gpu_diagnostic_never_scores_latency_or_echoes_content(self):
         group = dict(op="MUL_MAT", sourceType="iq3_s", lhs=[4, 8, 1, 1], rhs=[4, 1, 1, 1],
                      nodes=1, calls=3, gpuMS=2, content="private")
