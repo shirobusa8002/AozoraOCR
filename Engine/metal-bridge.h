@@ -7,6 +7,8 @@
 extern "C" {
 #endif
 
+bool aozora_fixed_enabled(void);
+void aozora_fixed_dispatch(void);
 bool aozora_sampling_decode(void);
 void aozora_begin_op(void);
 void aozora_dispatch_name(const char * name);

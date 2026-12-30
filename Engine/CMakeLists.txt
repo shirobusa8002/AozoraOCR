@@ -123,16 +123,29 @@ if(GGML_METAL)
     insert_before(code "    [encoder->obj setComputePipelineState:pipeline.pipeline->obj];"
         "    encoder->aozora_name = pipeline.pipeline->aozora_name;")
     insert_before(code "    [encoder->obj dispatchThreadgroups:MTLSizeMake(tg0, tg1, tg2)"
-        "    if (aozora_sampling_decode()) { aozora_dispatch_name(encoder->aozora_name); }")
+        "    if (aozora_fixed_enabled() && encoder->aozora_name && strcmp(encoder->aozora_name, \"aozora_iq3_s_6656x19968_nt4_rt1\") == 0) { aozora_fixed_dispatch(); }
+    if (aozora_sampling_decode()) { aozora_dispatch_name(encoder->aozora_name); }")
     insert_before(code "                lib = [device newLibraryWithSource:src options:options error:&error];"
-        "                if (kind == GGML_METAL_LIB_MUL_MV && aozora_iq3_rows2_enabled()) {
+        "                if (kind == GGML_METAL_LIB_MUL_MV_MMA && aozora_fixed_enabled()) {
+                    NSString * extended = [aozora_fixed_mma_source(src) retain];
+                    if (!extended) {
+                        err_per_lib[kind] = [[NSError errorWithDomain:@\"AozoraIQ3\" code:1 userInfo:nil] retain];
+                        atomic_store(&any_failure, true);
+                        [src release];
+                        [options release];
+                        return;
+                    }
+                    [src release];
+                    src = extended;
+                }
+                if (kind == GGML_METAL_LIB_MUL_MV && aozora_iq3_rows2_enabled()) {
                     NSString * extended = [aozora_with_iq3_rows2(src, aozora_iq3_xxs_rows2_enabled()) retain];
                     [src release];
                     src = extended;
                 }")
     set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-ggml-metal-device.m")
     file(GENERATE OUTPUT "${copy}" CONTENT
-        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-bridge.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/iq3-rows.h\"\n${code}")
+        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-bridge.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/iq3-rows.h\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/iq3-mma-fixed.h\"\n${code}")
     list(REMOVE_ITEM files ggml-metal-device.m)
     list(APPEND files "${copy}")
 
@@ -143,6 +156,13 @@ if(GGML_METAL)
             ocr_profile::metal.select_rows2(ne00, ne01, tsrc0 == GGML_TYPE_IQ3_XXS)) {
         nr0 = 2;
         suffix = \"_rows2\";
+    }")
+    insert_before(code "    snprintf(name, 256, \"%s_nsg=%d_ne12=%d_r2=%d_r3=%d_ne00=%d_add=%d\","
+        "    if (tsrc0 == GGML_TYPE_IQ3_S && tsrc1 == GGML_TYPE_F32 && !add &&
+        nt == 4 && rt == 1 && nsg == 8 && op->src[0]->ne[0] == 6656 && op->src[0]->ne[1] == 19968 &&
+        op->src[1]->ne[0] == 6656 && op->src[1]->ne[1] == 2 && ne12 == 1 && op->src[1]->ne[3] == 1 &&
+        r2 == 1 && r3 == 1 && ocr_profile::metal.fixed_pair()) {
+        snprintf(base, 256, \"aozora_iq3_s_6656x19968_nt4_rt1\");
     }")
     set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-ggml-metal-device.cpp")
     file(GENERATE OUTPUT "${copy}" CONTENT "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-profile.h\"\n${code}")

@@ -14,6 +14,14 @@
 
 namespace ocr_profile {
 
+inline bool use_fixed() {
+    static const bool enabled = [] {
+        const char * value = std::getenv("AOZORA_PAGE_PAIR");
+        return value && std::strcmp(value, "fixed") == 0;
+    }();
+    return enabled;
+}
+
 inline bool use_rows2() {
     static const bool enabled = [] {
         const char * value = std::getenv("AOZORA_IQ3_ROWS2");
@@ -54,6 +62,7 @@ struct MetalProfile {
         paired_decodes = 0;
         tail_decodes = 0;
         rows2_calls = 0;
+        fixed_calls = 0;
         requested = enabled;
     }
 
@@ -61,6 +70,7 @@ struct MetalProfile {
         MetalProfile & profile;
         Decode(MetalProfile & p, bool generating, int batch, int generated,
                bool both = false, bool remaining = false) : profile(p) {
+            profile.pair_tokens = both && batch == 2;
             profile.single_token = generating && batch == 1;
             bool sample = profile.requested && profile.single_token && generated == after_tokens;
             bool tail = false;
@@ -79,10 +89,12 @@ struct MetalProfile {
             }
             profile.active = sample;
         }
-        ~Decode() { profile.active = false; profile.single_token = false; }
+        ~Decode() { profile.pair_tokens = false; profile.active = false; profile.single_token = false; }
         Decode(const Decode &) = delete;
     };
 
+    bool fixed_pair() const { return use_fixed() && pair_tokens.load(); }
+    std::atomic<int64_t> fixed_calls{0};
     bool sampling() const { return active.load(); }
 
     bool select_rows2(int columns, int rows, bool xxs = false) {
@@ -122,6 +134,7 @@ private:
     bool record_tail = false;
     Report tail_report;
     std::atomic<bool> active{false};
+    std::atomic<bool> pair_tokens{false};
     std::atomic<bool> single_token{false};
     std::mutex lock;
     Report report;

@@ -6,7 +6,15 @@ int main() {
     using namespace ocr_profile;
     using Decode = MetalProfile::Decode;
     const MetalProfile::Key key{"MUL_MAT", "iq3_s", {6656, 17920, 1, 1}, {6656, 1, 1, 1}, 1, {"kernel"}, 256};
+    const char * mode = std::getenv("AOZORA_PAGE_PAIR");
+    const bool fixed = mode && std::strcmp(mode, "fixed") == 0;
+    { Decode prompt(metal, false, 2, 0); assert(!metal.fixed_pair()); }
+    { Decode both(metal, false, 2, 0, true); assert(metal.fixed_pair() == fixed); }
+    assert(!metal.fixed_pair());
+    { Decode tail(metal, true, 1, 9, false, true); assert(!metal.fixed_pair()); }
+    ++metal.fixed_calls;
     metal.reset(false);
+    assert(metal.fixed_calls == 0);
     { Decode disabled(metal, true, 1, 8); assert(!metal.sampling()); }
     assert(!metal.select_rows2(6656, 19968));
     assert(!metal.select_rows2(6656, 19968, true));

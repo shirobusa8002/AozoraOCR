@@ -143,6 +143,7 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
                 publish(infer(routes, std::move(body), false, true));
                 auto last = other.get();
                 last["pairedDecodes"] = ocr_profile::metal.paired_decodes.load();
+                if (ocr_profile::use_fixed()) { last["fixedCalls"] = ocr_profile::metal.fixed_calls.load(); }
                 if (profile_pair) {
                     last["pairProfile"] = {{"both", metal_report()}, {"tail", metal_report(true)},
                                            {"tailDecodes", ocr_profile::metal.tail_decodes.load()}};
@@ -181,7 +182,7 @@ int main(int argc, char ** argv) {
     const char * mode = std::getenv("AOZORA_PAGE_PAIR");
     const bool grouped = mode && std::string(mode) == "groups";
     const bool profile_pair = mode && std::string(mode) == "profile";
-    if (grouped || profile_pair || (mode && std::string(mode) == "1")) {
+    if (grouped || profile_pair || ocr_profile::use_fixed() || (mode && std::string(mode) == "1")) {
         if (params.n_ctx != 8192 || params.kv_unified || !params.cont_batching ||
             std::getenv("AOZORA_PROFILE_METAL") || std::getenv("AOZORA_IQ3_ROWS2")) { return 2; }
         params.n_parallel = 2;

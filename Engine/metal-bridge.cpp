@@ -4,6 +4,9 @@
 
 static thread_local std::vector<std::string> dispatches;
 
+extern "C" bool aozora_fixed_enabled() { return ocr_profile::use_fixed(); }
+extern "C" void aozora_fixed_dispatch() { ++ocr_profile::metal.fixed_calls; }
+
 extern "C" void aozora_begin_op() { dispatches.clear(); }
 
 extern "C" void aozora_dispatch_name(const char * name) {
