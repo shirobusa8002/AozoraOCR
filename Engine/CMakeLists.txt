@@ -65,7 +65,11 @@ function(profile_calls target source pattern expected counter)
         code "${code}")
     if(target STREQUAL "server-context" AND GGML_METAL)
         insert_before(code "            ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());"
-            "            ocr_profile::MetalProfile::Decode sample(ocr_profile::metal,
+            "            if (slots.size() == 2 && batch.view.size() == 2 &&
+                slots[0].state == SLOT_STATE_GENERATING && slots[1].state == SLOT_STATE_GENERATING) {
+                ++ocr_profile::metal.paired_decodes;
+            }
+            ocr_profile::MetalProfile::Decode sample(ocr_profile::metal,
                 slots.size() == 1 && slots.front().state == SLOT_STATE_GENERATING,
                 batch.view.size(), slots.empty() ? 0 : slots.front().stats.n_gen);")
         set(code "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-profile.h\"\n${code}")

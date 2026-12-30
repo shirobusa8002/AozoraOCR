@@ -73,6 +73,7 @@ struct MetalProfile {
     }
 
     std::atomic<int64_t> rows2_calls{0};
+    std::atomic<int64_t> paired_decodes{0};
 
     void record(const Key & key, double start, double end) {
         std::lock_guard<std::mutex> guard(lock);
