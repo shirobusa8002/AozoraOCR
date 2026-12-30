@@ -115,11 +115,14 @@ echo "$?"
 ```sh
 swift Scripts/generate_illustration_fixture.swift .build/ocr-engine/extended --extended-comparison
 .build/ocr-engine/compare-engine --inspect-corpus .build/ocr-engine/extended
+.build/ocr-engine/compare-engine --inspect-inputs .build/ocr-engine/extended
 ```
 
 拡張版は従来の2ページに、同じ文を分けた縦書き2ページ（番号、柱、傍点あり）、白紙、本文と挿絵の混在ページを加えます。実モデルで試すときは第3引数をこの生成先に替え、集計に `--pages 6` を指定します。AppKitの描画倍率や色空間は実行環境に依存します。比較中は同じ生成済み原稿を使い、別の実行の時間を合算しないでください。
 
 [検査結果](../Scripts/EngineComparison/CorpusInspection.swift) の `distinctPreparedImages` は前処理後の画像の種類数、`duplicateOf` は重複ページと初出ページの組です。ページ順は1から始まります。`pagesWithReference` は正解に各要素があるページ数を示します。`inconsistentAfterPages` は次ページと継続指定が矛盾する箇所、`invalidIllustrationsOnPages` は挿絵の範囲や挿入位置の不備です。画像が30種類あっても、独立した実スキャンであることや転記の正しさは別途確認します。
+
+`--inspect-inputs` は通常の比較と同じ設定で送信本文を生成し、ページ順とハッシュ2種だけを返します。比較ログにも同じ指標を記録します。`bodySHA256` は実際に送るバイト列、`sortedBodySHA256` はJSONオブジェクトのキーをソートして再符号化した結果です。配列順は変えません。後者だけが一致するなら、キー順やエスケープなどの表現の違いを調べます。後者も違う場合は画像や設定などの値を確認します。スキーマの項目順は生成に影響し得るため、比較の同一性には常に前者を使います。事前検査と実測は別々に送信本文を作るので、実測時の値はそのログで確認してください。
 
 ### 比較結果の読み方
 
@@ -203,7 +206,7 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/rows2.jsonl --rounds 1 --p
 
 ### 専用プロセスの4行と2行を直接比較する
 
-Apple Siliconで上記のビルドと2ページの原稿生成を済ませてから実行します。両実験とも同じ実行ファイルでHTTP、専用の既定4行、専用の候補2行を順に測ります。各試験は別々に起動し、ログも分けます。
+Apple Siliconで上記のビルドと2ページの原稿生成を済ませてから実行します。両実験とも現行HTTPと、同じ専用プロセスの既定4行・候補2行を順に測ります。各試験は別々に起動し、ログも分けます。
 
 ```sh
 .build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
