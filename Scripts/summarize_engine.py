@@ -16,6 +16,7 @@ CONTROLLED_ORDERS = (
 )
 CONTROLLED_FIELDS = {"executionOrder", "candidate", "candidateLoadMS",
                      "candidateMatchesDirect", "candidateMatchesHTTP"}
+DISPATCH_FIELDS = {"iq3Rows2Calls", "iq3XXSRows2Calls"}
 
 
 def require(condition):
@@ -111,6 +112,8 @@ def summarize(rows, rounds, pages):
     profiled = "metal" in rows[0]["direct"]
     candidate = "iq3Rows2Calls" in rows[0]["direct"]
     require(sum((profiled, candidate, controlled)) <= 1)
+    dispatch = "iq3XXSRows2Calls" if controlled and "iq3XXSRows2Calls" in rows[0]["candidate"] else "iq3Rows2Calls"
+    route = "candidate" if controlled else "direct"
     runs = []
     equivalent, accurate = True, True
     matches = 0
@@ -128,9 +131,11 @@ def summarize(rows, rounds, pages):
         require(row["fixture"] == first["fixture"] and row["bodySHA256"] == first["bodySHA256"])
         require(re.fullmatch("[0-9a-f]{64}", row["bodySHA256"]))
         require(("metal" in row["direct"]) == profiled and "metal" not in row["http"])
-        require(("iq3Rows2Calls" in row["direct"]) == candidate and "iq3Rows2Calls" not in row["http"])
+        for name in backends:
+            expected = {dispatch} if (candidate or controlled) and name == route else set()
+            require(DISPATCH_FIELDS.intersection(row[name]) == expected)
         if candidate or controlled:
-            calls = row["candidate" if controlled else "direct"]["iq3Rows2Calls"]
+            calls = row[route][dispatch]
             require(type(calls) is int and calls > 0)
         require(type(row["sameOutput"]) is bool)
         require(type(row.get("baselineStable")) is bool if cycle else "baselineStable" not in row)
@@ -156,12 +161,12 @@ def summarize(rows, rounds, pages):
                    changedBaselines=sum(r.get("baselineStable") is False for r in rows),
                    mode="metal" if profiled else "iq3-rows2" if candidate else "comparison")
     if controlled:
-        summary.update(mode="compare-iq3", candidateMatchesDirect=sum(r["candidateMatchesDirect"] for r in rows),
+        mode = "compare-iq3-xxs" if dispatch == "iq3XXSRows2Calls" else "compare-iq3"
+        summary.update(mode=mode, candidateMatchesDirect=sum(r["candidateMatchesDirect"] for r in rows),
                        candidateMatchesHTTP=sum(r["candidateMatchesHTTP"] for r in rows),
                        httpMatchesDirect=sum(r["sameOutput"] for r in rows))
     if candidate or controlled:
-        route = "candidate" if controlled else "direct"
-        summary["iq3Rows2Calls"] = [row[route]["iq3Rows2Calls"] for row in rows]
+        summary[dispatch] = [row[route][dispatch] for row in rows]
     for backend in backends:
         result = dict(acceptedByPage=[sum(run[p][backend]["accepted"] for run in runs) for p in range(pages)])
         if not profiled:

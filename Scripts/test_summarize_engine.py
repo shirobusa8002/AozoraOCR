@@ -142,6 +142,22 @@ class SummaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.rows, 3, 2)
 
+    def test_reject_mixed_weight_types(self):
+        self.controlled()
+        for row in self.rows:
+            del row["candidate"]["iq3Rows2Calls"]
+            row["candidate"]["iq3XXSRows2Calls"] = 40
+        summary = summarize(self.rows, 3, 2)
+        self.assertEqual(summary["mode"], "compare-iq3-xxs")
+        self.assertEqual(summary["iq3XXSRows2Calls"], [40] * 6)
+        self.assertNotIn("iq3Rows2Calls", summary)
+        self.rows[-1]["candidate"]["iq3Rows2Calls"] = 100
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+        del self.rows[-1]["candidate"]["iq3XXSRows2Calls"]
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+
     def test_gpu_diagnostic_never_scores_latency_or_echoes_content(self):
         group = dict(op="MUL_MAT", sourceType="iq3_s", lhs=[4, 8, 1, 1], rhs=[4, 1, 1, 1],
                      nodes=1, calls=3, gpuMS=2, content="private")
