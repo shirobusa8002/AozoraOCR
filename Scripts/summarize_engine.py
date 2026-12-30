@@ -189,6 +189,9 @@ def summarize_book(rows, rounds):
             m = page["measurement"]
             require(type(m["accepted"]) is bool and not DISPATCH_FIELDS.intersection(m) and "metal" not in m)
             require(m["peakRSSBytes"] <= row["peakRSSBytes"])
+            for key in ("prompt_n", "cache_n", "predicted_n"):
+                value = m["timings"][key]
+                require(type(value) is int and value >= 0)
         runs[name].append(row)
 
     summary = dict(mode="compare-book", rounds=rounds, pages=6, equivalent=True, accurate=True)
@@ -198,7 +201,13 @@ def summarize_book(rows, rounds):
         accepted = [sum(m["accepted"] for m in page) for page in scores]
         summary["equivalent"] &= min(matches) == rounds
         summary["accurate"] &= min(accepted) == rounds
+        # The same final message can take different numbers of generated tokens.
+        # Keep those differences visible alongside the wall-clock comparison.
+        by_page = [list(times) for times in zip(*(t["deliveredMS"] for t in trials))]
         summary[name] = dict(firstMS=[r["firstMS"] for r in trials], totalMS=[r["totalMS"] for r in trials],
+                             deliveredByPageMS=by_page,
+                             tokensByPage=[{key: [m["timings"][key] for m in page]
+                                            for key in ("prompt_n", "cache_n", "predicted_n")} for page in scores],
                              includingLoadMS=[r["totalMS"] + r["loadMS"] for r in trials],
                              peakRSSBytes=max(r["peakRSSBytes"] for r in trials),
                              pairedDecodes=[r["pairedDecodes"] for r in trials],
@@ -208,6 +217,10 @@ def summarize_book(rows, rounds):
         summary["paired"] = {name: {key: paired_stats(summary["serial"][key], summary[name][key])
                                     for key in ("firstMS", "totalMS", "includingLoadMS")}
                              for name in ("pairs", "firstThenPairs")}
+        for name, result in summary["paired"].items():
+            result["medianSavedByPageMS"] = [
+                statistics.median(a - b for a, b in zip(control, trial))
+                for control, trial in zip(summary["serial"]["deliveredByPageMS"], summary[name]["deliveredByPageMS"])]
     return summary
 
 

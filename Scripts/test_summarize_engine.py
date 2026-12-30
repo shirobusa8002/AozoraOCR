@@ -219,6 +219,12 @@ class SummaryTests(unittest.TestCase):
         result = summarize(rows, 6, 6)
         self.assertEqual(result["paired"]["firstThenPairs"]["totalMS"]["medianSavedPercent"], 10)
         self.assertEqual(result["paired"]["pairs"]["totalMS"]["medianSavedPercent"], 15)
+        self.assertEqual(result["paired"]["firstThenPairs"]["medianSavedByPageMS"], [0, 0, 0, 0, 0, 6])
+        page = rows[2]["pages"][2]["measurement"]
+        page["timings"] = dict(page["timings"], predicted_n=4)
+        result = summarize(rows, 6, 6)
+        self.assertTrue(result["equivalent"])
+        self.assertEqual(result["firstThenPairs"]["tokensByPage"][2]["predicted_n"], [4,2,2,2,2,2])
         rows[2]["pages"][3]["measurement"]["accepted"] = False
         result = summarize(rows, 6, 6)
         self.assertFalse(result["accurate"])
