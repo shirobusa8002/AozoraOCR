@@ -265,6 +265,31 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/pair.jsonl --rounds 3 --pa
 - `pairedDecodes` は両スロットが生成中の2トークン一括処理の回数です。0または欠落なら試験は無効です。`sameOutput` はページ単位の最終出力と終了理由の一致、`baselineStable` は初周の逐次処理との一致です。出力が変われば集計で短縮率を出しません。正解基準による合否は別に確認します。
 - 入力キャッシュの再利用条件はスロット数によって変わります。時間差は2ページを処理する方式全体の差として読みます。モデルを使わない回帰試験は `Scripts/build_engine_comparison.sh --test` と `python3 -B Scripts/test_summarize_engine.py` です。
 
+### 6ページで先頭優先と全ペアを比較する
+
+Apple Siliconで専用プロセスと比較CLIをビルドし、[合成6ページ](#合成原稿の事前検査)を用意します。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/extended 3 --compare-book \
+  > .build/ocr-engine/book.jsonl
+python3 -B Scripts/summarize_engine.py .build/ocr-engine/book.jsonl --rounds 3 --pages 6
+```
+
+各方式でプロセスを起動し、6ページを通してモデルを保持します。グループごとに全応答を原稿順に受信してから次へ進みます。2スロットを使う場合も1枚だけのグループを送れます。
+
+| 方式 | グループ（ページ番号） | スロット |
+|---|---|---:|
+| 逐次 `serial` | 1、2、3、4、5、6 | 1 |
+| 全ペア `pairs` | 1と2、3と4、5と6 | 2 |
+| 先頭優先 `firstThenPairs` | 1、2と3、4と5、6 | 2 |
+
+[実行順](../Scripts/EngineComparison/BookTrial.swift) は3周で各方式が先頭・中間・最後を1回ずつ担当します。出力は方式ごとに6ページを完了してから1行、3周で9行です。各ページの送信本文はCLI起動中固定します。`matchesInitialSerial` は初周の逐次処理と最終JSON・終了理由が一致したかを示します。正解との比較は [合成原稿の品質検査](#合成6ページの誤りを切り分ける) と同じです。
+
+- `deliveredMS` は送信開始から各ページを受信するまでの累積時間です。先頭の値が `firstMS`、末尾が `totalMS` です。モデル起動は `loadMS`、その後の品質検査と保存は時間に含めません。`measurement.elapsedMS` は各グループ開始からの経過時間で、同時処理では足し合わせません。
+- `groupSizes` はグループの枚数、`pairedDecodes` は2枚のグループごとの同時生成回数です。比較では正の回数を必須とし、実行中に片方だけが終了しても、もう一方の結果が届くまで待ちます。パイプ切断や順序違反の場合は当該方式の未完の行を出力しません。
+- 集計は全方式の全出力が基準と一致した場合に、各方式の逐次に対する同一周内の短縮率を出します。不一致時も `matchesByPage`、`qualityByPage` と時間の実測値を確認できます。欠落したログを少ない周回数に読み替えて採否を決めないでください。
+
 ## 挿絵OCRの実モデル試験
 
 オリジナルの図形と縦書き本文を使う合成原稿は、`swift Scripts/generate_illustration_fixture.swift /tmp/aozora-illustrations`で生成します。上記のOCR検証CLIをビルドし、`mixed.png`と`illustration.png`をそれぞれ入力してください。`--output`を指定すると、登録した挿絵を含むプロジェクトの保存・再読込を検査し、TXT・Markdown・PNGを出力します。
