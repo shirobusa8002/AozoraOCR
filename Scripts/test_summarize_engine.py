@@ -197,6 +197,48 @@ class SummaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.rows, 3, 2)
 
+    def book_rows(self):
+        self.controlled()
+        orders = ["spf", "pfs", "fsp", "fps", "sfp", "psf"]
+        modes = {"s": ("serial", [1]*6, 60), "p": ("pairs", [2]*3, 51),
+                 "f": ("firstThenPairs", [1, 2, 2, 1], 54)}
+        rows = []
+        for number, order in enumerate(orders, 1):
+            for code in order:
+                name, groups, total = modes[code]
+                pages = [dict(page=i, bodySHA256=str(i)*64, sortedBodySHA256=str(i)*64,
+                              measurement=dict(self.rows[0]["direct"])) for i in range(1, 7)]
+                rows.append(dict(round=number, schedule=name, groupSizes=groups, pages=pages,
+                                 pairedDecodes=[2]*groups.count(2), firstMS=10, totalMS=total,
+                                 deliveredMS=[10, 20, 30, 40, 50, total], peakRSSBytes=20, loadMS=5,
+                                 matchesInitialSerial=[True]*6))
+        return rows
+
+    def test_book_order_and_quality(self):
+        rows = self.book_rows()
+        result = summarize(rows, 6, 6)
+        self.assertEqual(result["paired"]["firstThenPairs"]["totalMS"]["medianSavedPercent"], 10)
+        self.assertEqual(result["paired"]["pairs"]["totalMS"]["medianSavedPercent"], 15)
+        rows[2]["pages"][3]["measurement"]["accepted"] = False
+        result = summarize(rows, 6, 6)
+        self.assertFalse(result["accurate"])
+        self.assertEqual(result["firstThenPairs"]["acceptedByPage"][3], 5)
+        rows[3]["matchesInitialSerial"][3] = False
+        self.assertNotIn("paired", summarize(rows, 6, 6))
+
+    def test_book_rejects_partial_and_mixed_results(self):
+        rows = self.book_rows()
+        with self.assertRaises(ValueError):
+            summarize(rows[:-1], 6, 6)
+        for change in [dict(groupSizes=[2]*3), dict(pairedDecodes=[2, 0]), dict(schedule="pairs"),
+                       dict(deliveredMS=[10, 20, 30, 29, 40, 54]), dict(totalMS=12), dict(firstMS=11),
+                       dict(pages=rows[2]["pages"][::-1]), dict(matchesInitialSerial=[True]*5)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize(rows[:2] + [dict(rows[2], **change)] + rows[3:], 6, 6)
+        rows[-1]["pages"][2]["bodySHA256"] = "b"*64
+        with self.assertRaises(ValueError):
+            summarize(rows, 6, 6)
+
     def test_page_pair_uses_delivery_time_and_rejects_missing_work(self):
         self.controlled()
         def result(first, last, total):
