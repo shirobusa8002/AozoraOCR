@@ -9,6 +9,14 @@ import sys
 from pathlib import Path
 
 
+CONTROLLED_ORDERS = (
+    ["http", "direct", "candidate"], ["candidate", "http", "direct"], ["direct", "candidate", "http"],
+    ["http", "candidate", "direct"], ["direct", "http", "candidate"], ["candidate", "direct", "http"],
+)
+CONTROLLED_FIELDS = {"executionOrder", "candidate", "candidateLoadMS",
+                     "candidateMatchesDirect", "candidateMatchesHTTP"}
+
+
 def require(condition):
     if not condition:
         raise ValueError("inconsistent comparison")
@@ -27,27 +35,43 @@ def distribution(values):
 
 def summarize(rows, rounds, pages):
     require(1 <= rounds <= 100 and pages > 0 and len(rows) == rounds * pages)
+    controlled = "candidate" in rows[0]
+    backends = ("http", "direct", "candidate") if controlled else ("http", "direct")
     profiled = "metal" in rows[0]["direct"]
     candidate = "iq3Rows2Calls" in rows[0]["direct"]
-    require(not (profiled and candidate))
+    require(sum((profiled, candidate, controlled)) <= 1)
     runs = []
     equivalent, accurate = True, True
+    matches = 0
     for index, row in enumerate(rows):
         cycle, page = divmod(index, pages)
         first = rows[page]
         require(row["round"] == cycle + 1 and row["page"] == page + 1)
-        require(row["directFirst"] is (cycle % 2 == 1))
+        if controlled:
+            require(CONTROLLED_FIELDS <= row.keys() and "directFirst" not in row)
+            require(row["executionOrder"] == CONTROLLED_ORDERS[cycle % len(CONTROLLED_ORDERS)])
+            require("metal" not in row["candidate"])
+        else:
+            require(CONTROLLED_FIELDS.isdisjoint(row))
+            require(row["directFirst"] is (cycle % 2 == 1))
         require(row["fixture"] == first["fixture"] and row["bodySHA256"] == first["bodySHA256"])
         require(re.fullmatch("[0-9a-f]{64}", row["bodySHA256"]))
         require(("metal" in row["direct"]) == profiled and "metal" not in row["http"])
         require(("iq3Rows2Calls" in row["direct"]) == candidate and "iq3Rows2Calls" not in row["http"])
-        if candidate:
-            calls = row["direct"]["iq3Rows2Calls"]
+        if candidate or controlled:
+            calls = row["candidate" if controlled else "direct"]["iq3Rows2Calls"]
             require(type(calls) is int and calls > 0)
         require(type(row["sameOutput"]) is bool)
         require(type(row.get("baselineStable")) is bool if cycle else "baselineStable" not in row)
-        equivalent &= row["sameOutput"] and row.get("baselineStable", True)
-        for backend in ("http", "direct"):
+        same = row["sameOutput"]
+        if controlled:
+            flags = [same, row["candidateMatchesDirect"], row["candidateMatchesHTTP"]]
+            # Exact equality is transitive. Exactly two matches are impossible.
+            require(all(type(flag) is bool for flag in flags) and sum(flags) != 2)
+            same = all(flags)
+        matches += same
+        equivalent &= same and row.get("baselineStable", True)
+        for backend in backends:
             require(type(row[backend]["accepted"]) is bool)
             accurate &= row[backend]["accepted"]
             positive(row[backend]["elapsedMS"])
@@ -57,12 +81,17 @@ def summarize(rows, rounds, pages):
             runs.append(rows[index:index + pages])
 
     summary = dict(rounds=rounds, pages=pages, equivalent=equivalent, accurate=accurate,
-                   matchingOutputs=sum(r["sameOutput"] for r in rows),
+                   matchingOutputs=matches,
                    changedBaselines=sum(r.get("baselineStable") is False for r in rows),
                    mode="metal" if profiled else "iq3-rows2" if candidate else "comparison")
-    if candidate:
-        summary["iq3Rows2Calls"] = [row["direct"]["iq3Rows2Calls"] for row in rows]
-    for backend in ("http", "direct"):
+    if controlled:
+        summary.update(mode="compare-iq3", candidateMatchesDirect=sum(r["candidateMatchesDirect"] for r in rows),
+                       candidateMatchesHTTP=sum(r["candidateMatchesHTTP"] for r in rows),
+                       httpMatchesDirect=sum(r["sameOutput"] for r in rows))
+    if candidate or controlled:
+        route = "candidate" if controlled else "direct"
+        summary["iq3Rows2Calls"] = [row[route]["iq3Rows2Calls"] for row in rows]
+    for backend in backends:
         result = dict(acceptedByPage=[sum(run[p][backend]["accepted"] for run in runs) for p in range(pages)])
         if not profiled:
             durations = [sum(row[backend]["elapsedMS"] for row in run) for run in runs]

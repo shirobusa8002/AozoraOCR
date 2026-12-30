@@ -58,6 +58,42 @@ class SummaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.rows, 3, 2)
 
+    def controlled(self):
+        orders = [["http", "direct", "candidate"], ["candidate", "http", "direct"], ["direct", "candidate", "http"]]
+        for row in self.rows:
+            del row["directFirst"]
+            row.update(executionOrder=orders[row["round"] - 1], candidateLoadMS=30,
+                       candidate=dict(elapsedMS=0.9 * row["page"], iq3Rows2Calls=100, accepted=True),
+                       candidateMatchesDirect=True, candidateMatchesHTTP=True)
+
+    def test_controlled_checks_all_three_runs(self):
+        self.controlled()
+        result = summarize(self.rows, 3, 2)
+        self.assertEqual(result["mode"], "compare-iq3")
+        self.assertEqual(result["candidate"]["includingLoadMS"], [32.7] * 3)
+        self.assertEqual(result["candidateMatchesDirect"], 6)
+        self.rows[0]["candidate"]["accepted"] = False
+        result = summarize(self.rows, 3, 2)
+        self.assertTrue(result["equivalent"])
+        self.assertFalse(result["accurate"])
+        self.rows[0].update(candidateMatchesDirect=False, candidateMatchesHTTP=False)
+        result = summarize(self.rows, 3, 2)
+        self.assertFalse(result["equivalent"])
+        self.assertEqual(result["matchingOutputs"], 5)
+        self.assertEqual(result["httpMatchesDirect"], 6)
+
+    def test_reject_invalid_controlled_reports(self):
+        self.controlled()
+        for change in [dict(executionOrder=["direct", "http", "candidate"]), dict(candidateMatchesHTTP=False),
+                       dict(candidateLoadMS=5), dict(directFirst=True), dict(candidateMatchesDirect=1),
+                       dict(direct=dict(self.rows[0]["direct"], iq3Rows2Calls=3)),
+                       dict(candidate=dict(self.rows[0]["candidate"], iq3Rows2Calls=0))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize([dict(self.rows[0], **change)] + self.rows[1:], 3, 2)
+        del self.rows[1]["candidate"]
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+
     def test_gpu_diagnostic_never_scores_latency_or_echoes_content(self):
         group = dict(op="MUL_MAT", sourceType="iq3_s", lhs=[4, 8, 1, 1], rhs=[4, 1, 1, 1],
                      nodes=1, calls=3, gpuMS=2, content="private")
