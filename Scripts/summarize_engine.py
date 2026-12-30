@@ -153,7 +153,68 @@ def summarize_pairs(rows, rounds):
     return summary
 
 
+BOOK_GROUPS = {"serial": [1]*6, "pairs": [2, 2, 2], "firstThenPairs": [1, 2, 2, 1]}
+
+
+def summarize_book(rows, rounds):
+    require(len(rows) == 3 * rounds)
+    runs = {name: [] for name in BOOK_GROUPS}
+    first = rows[0]["pages"]
+    require(len(first) == 6 and len({p["sortedBodySHA256"] for p in first}) == 6)
+    for index, row in enumerate(rows):
+        cycle, position = divmod(index, 3)
+        order = list(runs)
+        offset = cycle % 3
+        order = order[offset:] + order[:offset]
+        if cycle // 3 % 2:
+            order.reverse()
+        name = order[position]
+        require(row["round"] == cycle + 1 and row["schedule"] == name)
+        groups = BOOK_GROUPS[name]
+        require(row["groupSizes"] == groups and len(row["pairedDecodes"]) == groups.count(2))
+        require(all(type(n) is int and n > 0 for n in row["pairedDecodes"]))
+        flags = row["matchesInitialSerial"]
+        require(len(flags) == 6 and all(type(flag) is bool for flag in flags))
+        require(index > 0 or all(flags))
+        times = row["deliveredMS"]
+        require(len(times) == 6 and all(positive(t) for t in times) and times == sorted(times))
+        require(times[0] == row["firstMS"] and times[-1] == row["totalMS"])
+        positive(row["loadMS"])
+        positive(row["peakRSSBytes"])
+        require(len(row["pages"]) == 6)
+        for i, page in enumerate(row["pages"]):
+            require(page["page"] == i + 1)
+            for key in ("bodySHA256", "sortedBodySHA256"):
+                require(page[key] == first[i][key] and re.fullmatch("[0-9a-f]{64}", page[key]))
+            m = page["measurement"]
+            require(type(m["accepted"]) is bool and not DISPATCH_FIELDS.intersection(m) and "metal" not in m)
+            require(m["peakRSSBytes"] <= row["peakRSSBytes"])
+        runs[name].append(row)
+
+    summary = dict(mode="compare-book", rounds=rounds, pages=6, equivalent=True, accurate=True)
+    for name, trials in runs.items():
+        matches = [sum(t["matchesInitialSerial"][p] for t in trials) for p in range(6)]
+        scores = [[t["pages"][p]["measurement"] for t in trials] for p in range(6)]
+        accepted = [sum(m["accepted"] for m in page) for page in scores]
+        summary["equivalent"] &= min(matches) == rounds
+        summary["accurate"] &= min(accepted) == rounds
+        summary[name] = dict(firstMS=[r["firstMS"] for r in trials], totalMS=[r["totalMS"] for r in trials],
+                             includingLoadMS=[r["totalMS"] + r["loadMS"] for r in trials],
+                             peakRSSBytes=max(r["peakRSSBytes"] for r in trials),
+                             pairedDecodes=[r["pairedDecodes"] for r in trials],
+                             matchesByPage=matches, acceptedByPage=accepted,
+                             qualityByPage=[page_quality(page) for page in scores])
+    if summary["equivalent"]:
+        summary["paired"] = {name: {key: paired_stats(summary["serial"][key], summary[name][key])
+                                    for key in ("firstMS", "totalMS", "includingLoadMS")}
+                             for name in ("pairs", "firstThenPairs")}
+    return summary
+
+
 def summarize(rows, rounds, pages):
+    if rows and "schedule" in rows[0]:
+        require(1 <= rounds <= 100 and pages == 6)
+        return summarize_book(rows, rounds)
     if rows and "pairedDecodes" in rows[0]:
         require(1 <= rounds <= 100 and pages == 2)
         return summarize_pairs(rows, rounds)
