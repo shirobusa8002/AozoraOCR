@@ -28,6 +28,8 @@ def distribution(values):
 def summarize(rows, rounds, pages):
     require(1 <= rounds <= 100 and pages > 0 and len(rows) == rounds * pages)
     profiled = "metal" in rows[0]["direct"]
+    candidate = "iq3Rows2Calls" in rows[0]["direct"]
+    require(not (profiled and candidate))
     runs = []
     equivalent, accurate = True, True
     for index, row in enumerate(rows):
@@ -38,6 +40,10 @@ def summarize(rows, rounds, pages):
         require(row["fixture"] == first["fixture"] and row["bodySHA256"] == first["bodySHA256"])
         require(re.fullmatch("[0-9a-f]{64}", row["bodySHA256"]))
         require(("metal" in row["direct"]) == profiled and "metal" not in row["http"])
+        require(("iq3Rows2Calls" in row["direct"]) == candidate and "iq3Rows2Calls" not in row["http"])
+        if candidate:
+            calls = row["direct"]["iq3Rows2Calls"]
+            require(type(calls) is int and calls > 0)
         require(type(row["sameOutput"]) is bool)
         require(type(row.get("baselineStable")) is bool if cycle else "baselineStable" not in row)
         equivalent &= row["sameOutput"] and row.get("baselineStable", True)
@@ -53,7 +59,9 @@ def summarize(rows, rounds, pages):
     summary = dict(rounds=rounds, pages=pages, equivalent=equivalent, accurate=accurate,
                    matchingOutputs=sum(r["sameOutput"] for r in rows),
                    changedBaselines=sum(r.get("baselineStable") is False for r in rows),
-                   mode="metal" if profiled else "comparison")
+                   mode="metal" if profiled else "iq3-rows2" if candidate else "comparison")
+    if candidate:
+        summary["iq3Rows2Calls"] = [row["direct"]["iq3Rows2Calls"] for row in rows]
     for backend in ("http", "direct"):
         result = dict(acceptedByPage=[sum(run[p][backend]["accepted"] for run in runs) for p in range(pages)])
         if not profiled:

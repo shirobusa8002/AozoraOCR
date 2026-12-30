@@ -45,6 +45,19 @@ class SummaryTests(unittest.TestCase):
         self.rows[4]["baselineStable"] = False
         self.assertFalse(summarize(self.rows, 3, 2)["equivalent"])
 
+    def test_reject_mixed_or_inactive_candidates(self):
+        for row in self.rows:
+            row["direct"]["iq3Rows2Calls"] = 100
+        summary = summarize(self.rows, 3, 2)
+        self.assertEqual(summary["mode"], "iq3-rows2")
+        self.assertEqual(summary["iq3Rows2Calls"], [100] * 6)
+        self.rows[1]["direct"]["iq3Rows2Calls"] = 0
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+        del self.rows[1]["direct"]["iq3Rows2Calls"]
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+
     def test_gpu_diagnostic_never_scores_latency_or_echoes_content(self):
         group = dict(op="MUL_MAT", sourceType="iq3_s", lhs=[4, 8, 1, 1], rhs=[4, 1, 1, 1],
                      nodes=1, calls=3, gpuMS=2, content="private")
