@@ -59,8 +59,8 @@ struct OCRClient: Sendable {
         struct Models: Decodable { struct Model: Decodable { let id: String }; let data: [Model] }
         return try JSONDecoder().decode(Models.self, from: await request(req)).data.map(\.id)
     }
-    func recognize(page: OCRPage, settings: OCRSettings) async throws -> OCRResponse {
-        let url = try endpoint(settings, path: "v1/chat/completions")
+    /// Freeze the exact bytes once when comparing inference backends.
+    static func preparePayload(page: OCRPage, settings: OCRSettings) throws -> Data {
         let prompt = """
         あなたは日本語縦書き書籍のOCRです。右列から左列、各列は上から下に、画像の文字を忠実に転写してください。要約、校正、補完、創作は禁止。段落と全角空白、会話、句読点を保持。ルビは｜親文字《よみ》とし重複させない。認識した傍点は 奇跡［＃「奇跡」に傍点］ の形式で記録。ページ番号と反復する柱は本文と分け、章見出しは保持。挿絵の内容を本文として転写・創作しない。本文と挿絵が混在するときは本文だけをblocksに記録し、挿絵はillustrationsに分ける。illustrationsの範囲は送信画像の左上原点の0〜1座標。beforeBlockは直後の本文ブロックの0始まり番号（末尾はblocksの件数）、descriptionは底本の説明文がある場合のみ転写し、なければ空文字。挿絵だけのページはblocksを空配列にし、illustrationsに画像全体または挿絵の範囲を入れる。不明な文字は推測しない。JSONのみを返す。形式: {"pageType":"body|chapter|illustration|blank|unknown","pageNumber":null,"runningHeaders":[],"blocks":[{"type":"paragraph|dialogue|heading|subheading","text":"..."}],"continuesFromPreviousPage":false,"continuesToNextPage":false,"uncertainTexts":[],"illustrations":[{"x":0.0,"y":0.0,"width":1.0,"height":1.0,"beforeBlock":0,"description":""}]}
         """
@@ -74,7 +74,7 @@ struct OCRClient: Sendable {
         let schema: [String: Any] = ["type": "object", "properties": ["pageType": ["type": "string", "enum": ["body", "chapter", "illustration", "blank", "unknown"]], "pageNumber": ["type": ["string", "null"]], "runningHeaders": stringArray, "blocks": ["type": "array", "items": block], "continuesFromPreviousPage": ["type": "boolean"], "continuesToNextPage": ["type": "boolean"], "uncertainTexts": stringArray, "illustrations": ["type": "array", "items": illustration]], "required": ["pageType", "pageNumber", "runningHeaders", "blocks", "continuesFromPreviousPage", "continuesToNextPage", "uncertainTexts", "illustrations"], "additionalProperties": false]
         // Encode small JSON metadata first, then insert base64 bytes directly into its string.
         // This avoids keeping a JPEG, base64 String and a second JSON-sized buffer alive together.
-        let payload: Data = try autoreleasepool {
+        return try autoreleasepool {
             let marker = "IMAGE_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
             let body: [String: Any] = ["model": settings.model, "temperature": settings.temperature, "max_tokens": settings.maxTokens, "stream": false, "reasoning_effort": "low", "response_format": ["type": "json_schema", "json_schema": ["name": "page", "strict": true, "schema": schema]], "messages": [["role": "system", "content": "Reasoning strength: 8."], ["role": "user", "content": [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + marker]]]]]]
             let template = try JSONSerialization.data(withJSONObject: body)
@@ -85,7 +85,24 @@ struct OCRClient: Sendable {
             data.append(template[..<range.lowerBound]); data.append(encoded); data.append(template[range.upperBound...])
             return data
         }
-        var req = URLRequest(url: url); req.httpMethod = "POST"; req.timeoutInterval = settings.timeout; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = payload
+    }
+    private func completionRequest(settings: OCRSettings) throws -> URLRequest {
+        let url = try endpoint(settings, path: "v1/chat/completions")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = settings.timeout
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return req
+    }
+    /// One attempt, including server timings, through the same localhost-only transport.
+    func sendPreparedPayload(_ payload: Data, settings: OCRSettings) async throws -> Data {
+        var req = try completionRequest(settings: settings)
+        req.httpBody = payload
+        return try await request(req)
+    }
+    func recognize(page: OCRPage, settings: OCRSettings) async throws -> OCRResponse {
+        var req = try completionRequest(settings: settings)
+        req.httpBody = try Self.preparePayload(page: page, settings: settings)
         struct Completion: Decodable { struct Choice: Decodable { struct Message: Decodable { let content: String? }; let message: Message; let finish_reason: String? }; let choices: [Choice] }
         var raw = ""
         for _ in 0...max(0, min(settings.retries, 5)) {

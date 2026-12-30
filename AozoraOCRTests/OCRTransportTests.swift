@@ -12,6 +12,29 @@ private actor Attempts {
     }
 }
 struct OCRTransportTests {
+    @Test func replayPreservesBytesAndChecksDestinationBeforeSending() async throws {
+        let image = RuntimeRegressionCorpus.bundledDirectory.appendingPathComponent("vertical.jpg")
+        let settings = OCRSettings()
+        let payload = try OCRClient.preparePayload(page: OCRPage(sourceURL: image, order: 0), settings: settings)
+        #expect(!payload.contains(10))
+        let client = OCRClient(transport: { request in
+            #expect(request.url?.path == "/v1/chat/completions")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test")
+            #expect(request.httpBody == payload)
+            return Data("reply".utf8)
+        }, bearerToken: "test")
+        for _ in 0..<2 {
+            let reply = try await client.sendPreparedPayload(payload, settings: settings)
+            #expect(reply == Data("reply".utf8))
+        }
+        var remote = settings
+        remote.endpoint = "http://example.com"
+        do {
+            _ = try await client.sendPreparedPayload(payload, settings: remote)
+            Issue.record("Remote replay accepted")
+        } catch OCRClientError.invalidEndpoint { }
+    }
+
     @Test func invalidJSONRetriesAndPreservesLastRawResponse() async throws {
         let width = 20, height = 30
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
