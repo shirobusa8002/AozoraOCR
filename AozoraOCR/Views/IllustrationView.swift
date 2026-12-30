@@ -44,7 +44,7 @@ struct IllustrationEditor: View {
                     }
                 }
             }
-        }.disabled(model.isBusy).accessibilityIdentifier("illustration.editor")
+        }.disabled(model.isBusy)
     }
     private func current(_ item: Illustration) -> Illustration {
         model.project.pages.first(where: { $0.id == page.id })?.illustrations.first(where: { $0.id == item.id }) ?? item
@@ -111,7 +111,6 @@ struct IllustratedPagePreview: View {
                 }
             }
         }.font(.system(size: fontSize)).frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("ocr.preview.illustrated")
     }
     private func blockText(_ block: TextBlock) -> String {
         var copy = page

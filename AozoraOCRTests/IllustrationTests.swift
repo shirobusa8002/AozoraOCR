@@ -50,6 +50,16 @@ struct IllustrationTests {
 
 @MainActor
 struct IllustrationIntegrationTests {
+    @Test func openingEditorDoesNotConvertAutomaticDecisionToManual() throws {
+        let model = ProjectViewModel()
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/scan.png"), order: 0)
+        page.registerIllustrations(from: OCRResult(pageType: .illustration))
+        model.project.pages = [page]; model.selectedID = page.id
+        model.updateIllustration(try #require(page.illustrations.first))
+        #expect(model.project.pages[0].illustrationState?.isManual == false)
+        #expect(model.project.pages[0].needsReview)
+    }
+
     @Test func manualEditsAndRemovalPreserveText() throws {
         let model = ProjectViewModel()
         var page = OCRPage(sourceURL: URL(fileURLWithPath: "/tmp/scan.png"), order: 0)
@@ -64,6 +74,12 @@ struct IllustrationIntegrationTests {
         model.updateIllustration(item)
         #expect(model.project.pages[0].illustrations.first == item)
         #expect(model.project.pages[0].isProofread)
+        model.addIllustration()
+        #expect(model.project.pages[0].illustrations.count == 2)
+        model.moveIllustration(item.id, by: 1)
+        #expect(model.project.pages[0].illustrations.last?.id == item.id)
+        let other = try #require(model.project.pages[0].illustrations.first)
+        model.removeIllustration(other.id)
         model.removeIllustration(item.id)
         #expect(model.project.pages[0].illustrations.isEmpty)
         #expect(model.project.pages[0].illustrationState?.isManual == true)

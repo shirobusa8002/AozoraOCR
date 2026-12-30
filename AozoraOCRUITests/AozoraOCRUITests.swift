@@ -3,6 +3,38 @@ import XCTest
 @MainActor
 final class AozoraOCRUITests: XCTestCase {
     private func text(_ element: XCUIElement) -> String { (element.value as? String) ?? element.label }
+    func testIllustrationRegistrationEditingPreviewAndRemoval() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-review-fixture", "-ui-testing-runtime-isolated", "-ui-testing-illustration-fixture"]
+        app.launch()
+        let manage = app.buttons["illustration.manage"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        manage.click()
+        let register = app.buttons["illustration.add"]
+        XCTAssertTrue(register.waitForExistence(timeout: 5))
+        register.click()
+        XCTAssertTrue(app.images["illustration.image"].waitForExistence(timeout: 5))
+        let description = app.textFields["illustration.description"]
+        description.click(); description.typeText("Illustration")
+        let position = app.popUpButtons["illustration.position"]
+        position.click(); app.menuItems["本文ブロック 1 の後"].click()
+        app.sliders.firstMatch.adjust(toNormalizedSliderPosition: 0.2)
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "挿絵の範囲と掲載位置"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["閉じる"].click()
+        XCTAssertEqual(text(app.textViews.firstMatch), "テスト本文")
+        app.radioButtons["青空文庫"].click()
+        XCTAssertTrue(app.images["illustration.image"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "Illustration（fig_", "Illustration（fig_")).firstMatch.exists)
+        manage.click()
+        app.buttons["illustration.remove"].click()
+        XCTAssertFalse(app.textFields["illustration.description"].exists)
+        app.buttons["閉じる"].click()
+        XCTAssertTrue(app.staticTexts["ocr.preview.text"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(app.staticTexts["ocr.preview.text"]).contains("テスト本文"))
+    }
     func testWindowShowsCoreActions() {
         let app = XCUIApplication()
         app.launchArguments.append("-ui-testing-runtime-isolated")

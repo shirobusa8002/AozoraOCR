@@ -14,7 +14,7 @@ import Foundation
         guard (1...100).contains(repetitions) else {
             FileHandle.standardError.write(Data("--repeat must be between 1 and 100\n".utf8)); exit(2)
         }
-        var page = OCRPage(sourceURL: URL(fileURLWithPath: args[1]), order: 0)
+        var page = OCRPage(sourceURL: URL(fileURLWithPath: args[1]).standardizedFileURL, order: 0)
         var settings = OCRSettings()
         if args.count > 2, let size = Int(args[2]), size > 0 { settings.maxImageDimension = size }
         settings.backend = args.contains("--external") ? .external : .embedded
@@ -37,13 +37,15 @@ import Foundation
                 let response = try await OCRService(engine: engine).recognize(page: page, settings: settings)
                 guard let result = response.result else { throw LocalInferenceError.startup("Invalid OCR JSON: \(response.rawResponse)") }
                 page.id = UUID(); page.order = index
+                page.registerIllustrations(from: result)
                 page.result = result; page.rawResponse = response.rawResponse; page.status = .completed
                 project.pages.append(page)
                 try store?.save(project)
                 if let store, try store.load(BookProject.self) != project { throw LocalInferenceError.startup("Project round-trip mismatch") }
                 if let output {
-                    try TextExporter.render(project: project, format: .aozora).write(to: output.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
-                    try TextExporter.render(project: project, format: .markdown).write(to: output.appendingPathComponent("result.md"), atomically: true, encoding: .utf8)
+                    for (name, bytes) in try TextExporter.files(project: project, name: "result") {
+                        try bytes.write(to: output.appendingPathComponent(name), options: .atomic)
+                    }
                 }
                 FileHandle.standardError.write(Data("Page \(index + 1)/\(repetitions): \(pageStart.duration(to: clock.now))\n".utf8))
                 if index == repetitions - 1 { print(String(decoding: try encoder.encode(result), as: UTF8.self)) }

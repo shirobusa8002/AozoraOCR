@@ -445,6 +445,7 @@ final class ProjectViewModel: ObservableObject {
     func updateIllustration(_ item: Illustration) {
         guard !isBusy, Illustration.valid(item.rect), item.beforeBlock >= 0,
               let i = selectedIndex, let j = project.pages[i].illustrationState?.items.firstIndex(where: { $0.id == item.id }) else { return }
+        guard project.pages[i].illustrationState?.items[j] != item else { return }
         project.pages[i].illustrationState?.items[j] = item
         project.pages[i].illustrationState?.isManual = true
         illustrationChanged(at: i)
