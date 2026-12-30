@@ -109,11 +109,13 @@ actor LocalInferenceEngine {
     private var configuration: LocalModelConfiguration?
     private var generation = UUID()
     private var directory: URL?
+    private let persistDiagnostics: Bool
     private let startupTimeout: Duration
     private let probe: (@Sendable (URLRequest) async throws -> Data)?
 
-    init(runtimeDirectory: URL? = nil, startupTimeout: Duration = .seconds(300), probe: (@Sendable (URLRequest) async throws -> Data)? = nil) {
+    init(runtimeDirectory: URL? = nil, startupTimeout: Duration = .seconds(300), persistDiagnostics: Bool = true, probe: (@Sendable (URLRequest) async throws -> Data)? = nil) {
         directory = runtimeDirectory ?? Bundle.main.resourceURL?.appendingPathComponent("Inference")
+        self.persistDiagnostics = persistDiagnostics
         self.startupTimeout = startupTimeout
         self.probe = probe
     }
@@ -196,7 +198,7 @@ actor LocalInferenceEngine {
             let server = directory.appendingPathComponent("llama-server")
             let supervisor = directory.appendingPathComponent("inference-supervisor")
             guard FileManager.default.isExecutableFile(atPath: server.path), FileManager.default.isExecutableFile(atPath: supervisor.path) else { throw LocalInferenceError.runtimeMissing }
-            let logDirectory = probe == nil ? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/AozoraOCR") : nil
+            let logDirectory = persistDiagnostics && probe == nil ? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/AozoraOCR") : nil
             if let logDirectory { try FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true) }
             let clock = ContinuousClock()
             let deadline = clock.now.advanced(by: startupTimeout)
