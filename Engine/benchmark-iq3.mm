@@ -2,6 +2,7 @@
 // The worker, GGUF, and on-disk shader source are never modified.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import "iq3-rows.h"
 
 #include <algorithm>
 #include <array>
@@ -23,8 +24,9 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     if ([source componentsSeparatedByString:marker].count != 2) {
         throw std::runtime_error("Unexpected IQ3_S shader version");
     }
-    NSString * variant = [source stringByReplacingOccurrencesOfString:marker
-        withString:[NSString stringWithFormat:@"#define N_R0_IQ3_S %d\n", rows]];
+    NSString * variant = rows == 2 ? aozora_with_iq3_rows2(source) :
+        [source stringByReplacingOccurrencesOfString:marker
+            withString:[NSString stringWithFormat:@"#define N_R0_IQ3_S %d\n", rows]];
     MTLCompileOptions * options = [MTLCompileOptions new];
     options.preprocessorMacros = @{@"GGML_METAL_EMBED_LIBRARY": @"1"};
     NSError * error = nil;
@@ -39,7 +41,8 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
         [values setConstantValue:&one type:MTLDataTypeShort atIndex:FC_MUL_MV + offset];
     }
     [values setConstantValue:&split type:MTLDataTypeBool atIndex:FC_MUL_MV + 5];
-    id<MTLFunction> fn = [library newFunctionWithName:@"kernel_mul_mv_iq3_s_f32" constantValues:values error:&error];
+    NSString * entry = rows == 2 ? @"kernel_mul_mv_iq3_s_f32_rows2" : @"kernel_mul_mv_iq3_s_f32";
+    id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
     id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:fn error:&error];
     if (!state || state.threadExecutionWidth != 32 || state.maxTotalThreadsPerThreadgroup < 64) {
