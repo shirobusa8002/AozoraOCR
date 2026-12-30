@@ -36,16 +36,17 @@ struct Compare {
                 exit(2)
             }
         }
+        let pair = arguments.count == 6 && arguments[5] == "--compare-pair"
         let audit = arguments.count == 5 && arguments[4] == "--audit-synthetic"
         guard (5...6).contains(arguments.count),
-              let experiment = Experiment(rawValue: arguments.count == 6 ? arguments[5] : ""),
-              arguments.count == 5 || experiment != .standard,
+              let experiment = Experiment(rawValue: arguments.count == 6 && !pair ? arguments[5] : ""),
+              arguments.count == 5 || pair || experiment != .standard,
               let rounds = audit ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine worker runtime corpus --audit-synthetic\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair]\n       compare-engine worker runtime corpus --audit-synthetic\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
-        if experiment != .standard {
+        if pair || experiment != .standard {
             FileHandle.standardError.write(Data("Metal experiments require an arm64 worker and CLI.\n".utf8))
             exit(2)
         }
@@ -65,6 +66,7 @@ struct Compare {
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
+            if pair { exit(try PagePairTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
             if audit {
                 let run = try engines.direct(pages)
                 let reports = try SyntheticAudit.run(pages: pages, directory: directory, replies: run.replies)
