@@ -1,0 +1,68 @@
+import json
+import unittest
+
+from summarize_engine import summarize
+
+
+class SummaryTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = []
+        for cycle in range(1, 4):
+            for page in (1, 2):
+                row = dict(round=cycle, page=page, directFirst=cycle == 2, fixture=str(page),
+                           bodySHA256=str(page) * 64, httpLoadMS=10, directLoadMS=20,
+                           http=dict(elapsedMS=cycle * page, accepted=True),
+                           direct=dict(elapsedMS=page, accepted=True), sameOutput=True)
+                if cycle > 1:
+                    row["baselineStable"] = True
+                self.rows.append(row)
+
+    def test_load_once_and_separate_pages(self):
+        result = summarize(self.rows, 3, 2)
+        self.assertEqual(result["http"]["includingLoadMS"], [13, 16, 19])
+        self.assertEqual(result["direct"]["roundMS"], [3, 3, 3])
+        self.assertEqual(result["http"]["pageStats"][1]["medianMS"], 4)
+        self.assertEqual(result["http"]["pageStats"][1]["p95MS"], 6)
+        self.assertTrue(result["equivalent"] and result["accurate"])
+
+    def test_reject_incomplete_mixed_or_reordered_runs(self):
+        with self.assertRaises(ValueError):
+            summarize(self.rows[:-1], 3, 2)
+        for key, replacement in [("page", 2), ("directFirst", False), ("bodySHA256", "b" * 64),
+                                 ("fixture", "other"), ("httpLoadMS", 42), ("baselineStable", None),
+                                 ("direct", dict(metal={}, elapsedMS=1, accepted=True))]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                rows = list(self.rows)
+                rows[2] = dict(rows[2], **{key: replacement})
+                summarize(rows, 3, 2)
+
+    def test_wrong_and_changed_are_independent(self):
+        self.rows[1]["direct"]["accepted"] = False
+        result = summarize(self.rows, 3, 2)
+        self.assertFalse(result["accurate"])
+        self.assertTrue(result["equivalent"])
+        self.assertEqual(result["direct"]["acceptedByPage"], [3, 2])
+        self.rows[4]["baselineStable"] = False
+        self.assertFalse(summarize(self.rows, 3, 2)["equivalent"])
+
+    def test_gpu_diagnostic_never_scores_latency_or_echoes_content(self):
+        group = dict(op="MUL_MAT", sourceType="iq3_s", lhs=[4, 8, 1, 1], rhs=[4, 1, 1, 1],
+                     nodes=1, calls=3, gpuMS=2, content="private")
+        sample = dict(afterTokens=8, invalidTimestamps=0, groups=[
+            group, dict(group, gpuMS=4, lhs=[4, 6, 1, 1]), dict(group, op="ADD", gpuMS=1)])
+        self.rows[0]["direct"]["metal"] = sample
+        result = summarize(self.rows[:1], 1, 1)
+        self.assertNotIn("roundMS", result["http"])
+        self.assertNotIn("pageStats", result["direct"])
+        self.assertNotIn("private", json.dumps(result))
+        ranked = result["samples"][0]
+        self.assertEqual(ranked["byOpAndTypeMS"]["MUL_MAT/iq3_s"], 6)
+        self.assertEqual(ranked["groups"][0]["gpuMS"], 4)
+        self.assertEqual(ranked["sampledMS"], 7)
+        sample["invalidTimestamps"] = 1
+        with self.assertRaises(ValueError):
+            summarize(self.rows[:1], 1, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
