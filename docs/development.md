@@ -36,7 +36,7 @@ Scripts/build_release.sh
 macOS 15以降に対応するApple Silicon・Intel両対応のRelease版をビルドし、ローカルMac向けのアドホック署名を付けます。署名、アーキテクチャ、ディスクイメージを検証した後、次の2ファイルを生成します。
 
 - `dist/AozoraOCR.app` — 直接起動するアプリ。
-- `dist/AozoraOCR-1.1.1.dmg` — アプリ、`/Applications`へのリンク、日本語の「はじめに.txt」を含む読み取り専用イメージ。
+- `dist/AozoraOCR-1.2.0.dmg` — アプリ、`/Applications`へのリンク、日本語の「はじめに.txt」を含む読み取り専用イメージ。
 
 DMG内のアプリを「Applications」へドラッグしてインストールできます。自分のユーザフォルダ内の「アプリケーション」に配置することもできます。リリースはDeveloper ID署名・Apple公証を受けていないため、macOSのセキュリティ機能が起動を拒否する場合があります。セキュリティ設定を無効にせず、入手元と署名を確認してください。組織管理のMacでは管理者に確認してください。
 
@@ -86,3 +86,9 @@ swiftc -O -parse-as-library AozoraOCR/Models/*.swift \
 
 `--runtime /path/to/AozoraOCR.app/Contents/Resources/Inference`で配布アプリ内のランタイムも検証できます。`--external`を指定すると従来の外部サーバーへ接続します。
 
+
+## 挿絵OCRの実モデル試験
+
+オリジナルの図形と縦書き本文を使う合成原稿は、`swift Scripts/generate_illustration_fixture.swift /tmp/aozora-illustrations`で生成します。上記のOCR検証CLIをビルドし、`mixed.png`と`illustration.png`をそれぞれ入力してください。`--output`を指定すると、登録した挿絵を含むプロジェクトの保存・再読込を検査し、TXT・Markdown・PNGを出力します。
+
+OCRプロンプト版は2、ランタイム検証手順版は3です。挿絵の応答形式を追加したため、手順版2の実モデル合格記録は現行版の合格として流用しません。旧手順での評価結果は検証記録に履歴として保持します。
