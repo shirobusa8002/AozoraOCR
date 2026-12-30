@@ -37,3 +37,29 @@ add_executable(aozora-engine main.cpp)
 target_compile_features(aozora-engine PRIVATE cxx_std_17)
 target_include_directories(aozora-engine PRIVATE "${llama_SOURCE_DIR}/tools/server")
 target_link_libraries(aozora-engine PRIVATE server-context)
+
+# Instrument only our build's copies. Never edit the shared runtime sources.
+function(profile_calls target source pattern expected counter)
+    get_target_property(dir ${target} SOURCE_DIR)
+    get_target_property(files ${target} SOURCES)
+    list(FIND files "${source}" index)
+    file(READ "${dir}/${source}" code)
+    string(REGEX MATCHALL "${pattern}" matches "${code}")
+    list(LENGTH matches count)
+    if(index LESS 0 OR NOT count EQUAL expected)
+        message(FATAL_ERROR "Recheck profiling hooks for ${source}")
+    endif()
+    string(REGEX REPLACE "${pattern}"
+        "{ ocr_profile::Counter::Scope timer{ocr_profile::${counter}}; \\0; }"
+        code "${code}")
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-${source}")
+    file(GENERATE OUTPUT "${copy}" CONTENT "#include \"${CMAKE_CURRENT_SOURCE_DIR}/profile.h\"\n${code}")
+    list(REMOVE_AT files ${index})
+    list(APPEND files "${copy}")
+    set_property(TARGET ${target} PROPERTY SOURCES "${files}")
+endfunction()
+
+profile_calls(server-context server-context.cpp
+    "res = mtmd_batch_encode[(]mbatch.get[(][)][)]" 1 image)
+profile_calls(llama-common sampling.cpp
+    "llama_sampler_(apply[(]grmr|accept[(]gsmpl->grmr), [^;]+" 5 grammar)

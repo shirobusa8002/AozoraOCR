@@ -4,6 +4,7 @@
 #include "build-info.h"
 #include "common.h"
 #include "server-context.h"
+#include "profile.h"
 
 #include <chrono>
 #include <iostream>
@@ -42,6 +43,8 @@ static void validate_request(const std::string & body) {
 static json infer(server_routes & routes, std::string body) {
     const std::function<bool()> stop = [] { return false; };
     server_http_req request{{}, {}, "/v1/chat/completions", "", std::move(body), {}, stop};
+    ocr_profile::image.reset();
+    ocr_profile::grammar.reset();
     const auto start = Clock::now();
     auto response = routes.post_chat_completions(request);
     const auto elapsed = milliseconds(start);
@@ -55,6 +58,10 @@ static json infer(server_routes & routes, std::string body) {
     return {{"content", choice.at("message").at("content")},
             {"finish_reason", choice.at("finish_reason")},
             {"timings", result.at("timings")}, {"elapsed_ms", elapsed},
+            {"image_encode_ms", ocr_profile::image.ns.load() / 1e6},
+            {"image_encode_calls", ocr_profile::image.calls.load()},
+            {"grammar_ms", ocr_profile::grammar.ns.load() / 1e6},
+            {"grammar_calls", ocr_profile::grammar.calls.load()},
             {"peak_rss_bytes", peak_rss_bytes()}};
 }
 
