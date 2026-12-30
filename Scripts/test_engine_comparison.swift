@@ -1,0 +1,91 @@
+// Run with Scripts/build_engine_comparison.sh --test. No model or network needed.
+import Darwin
+import Foundation
+
+@main struct ComparisonTests {
+    static let timings = Timings(prompt_n: 10, predicted_n: 2, cache_n: 0, prompt_ms: 20, predicted_ms: 15)
+
+    static func reply(_ text: String, finish: String = "stop") throws -> Reply {
+        let choice: [String: Any] = ["finish_reason": finish, "message": ["content": text, "reasoning_content": "private"]]
+        let data = try JSONSerialization.data(withJSONObject: [
+            "choices": [choice], "timings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(timings))
+        ])
+        return try Reply.http(data, elapsed: 36)
+    }
+
+    static func checkScoring(_ fixture: RuntimeRegressionCorpus.Fixture) throws {
+        func encode(_ value: OCRResult) throws -> String {
+            String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        }
+        var result = fixture.expected
+        result.illustrations = []
+        let text = try encode(result)
+        let correct = try reply(text)
+        let score = Measurement(correct, fixture: fixture)
+        precondition(score.accepted && score.continuityMatches && score.illustrationsMatch)
+        let report = String(decoding: try JSONEncoder().encode(score), as: UTF8.self)
+        precondition(!report.contains("private") && !report.contains(result.blocks[0].text))
+
+        let truncated = try reply(text, finish: "length")
+        precondition(!correct.matches(truncated) && !Measurement(truncated, fixture: fixture).accepted)
+        let invalid = try reply("{")
+        precondition(!Measurement(invalid, fixture: fixture).accepted)
+        let composed = try reply("が"), decomposed = try reply("か\u{3099}")
+        precondition(composed.content == decomposed.content && !composed.matches(decomposed))
+
+        result.continuesToNextPage.toggle()
+        let wrong = try reply(encode(result))
+        let badScore = Measurement(wrong, fixture: fixture)
+        precondition(wrong.matches(wrong) && !badScore.accepted && !badScore.continuityMatches)
+        result.continuesToNextPage.toggle()
+        result.illustrations = [.init(x: 0, y: 0, width: 1, height: 1, beforeBlock: 0, description: "")]
+        let extra = try reply(encode(result))
+        let extraScore = Measurement(extra, fixture: fixture)
+        precondition(!extraScore.accepted && !extraScore.illustrationsMatch)
+    }
+
+    // The test executable is also a mock worker. Exercise framing and failure cleanup.
+    static func mockWorker(mode: String) throws {
+        let revision = mode == "/wrong" ? "wrong" : RuntimeManifest.bundledCommit
+        print("{\"revision\":\"\(revision)\"}")
+        fflush(stdout)
+        var first: String?
+        while let body = readLine() {
+            if mode == "/eof" { return }
+            if mode == "/timeout" { sleep(30); return }
+            if first == nil { first = body }
+            precondition(body.utf8.elementsEqual(first!.utf8))
+            let row: [String: Any] = ["content": "{}", "finish_reason": "stop", "elapsed_ms": 36,
+                                      "timings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(timings))]
+            try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: row) + Data([10]))
+        }
+    }
+
+    static func main() throws {
+        signal(SIGPIPE, SIG_IGN)
+        if CommandLine.arguments.dropFirst().first == "--model" {
+            try mockWorker(mode: CommandLine.arguments[2])
+            return
+        }
+        let directory = URL(fileURLWithPath: "AozoraOCR/Resources/RuntimeFixtures")
+        let fixture = try RuntimeRegressionCorpus.load(directory: directory).fixtures[0]
+        try checkScoring(fixture)
+        let runtime = URL(fileURLWithPath: ".build/inference/runtime")
+        let manifest = try RuntimeManifest.load(from: runtime)
+        var settings = OCRSettings()
+        settings.timeout = 2
+        let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
+        for mode in ["/normal", "/wrong", "/eof", "/timeout"] {
+            let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
+                                  manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
+                                  settings: settings)
+            do {
+                let run = try worker.direct([page, page])
+                precondition(mode == "/normal" && run.replies.count == 2)
+            } catch OCRClientError.invalidResponse {
+                precondition(mode != "/normal")
+            }
+        }
+        print("Comparison scoring and worker protocol tests passed")
+    }
+}
