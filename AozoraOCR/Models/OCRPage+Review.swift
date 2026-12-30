@@ -18,6 +18,7 @@ extension OCRPage {
         }
         for reason in reviewReasons {
             switch reason {
+            case "illustration": add("挿絵の範囲・掲載位置・説明文を確認してください。")
             case "image": add("画像の向きや見開き分割を確認してください。")
             case "pageType": add("ページの種類を画像と照らして確認してください。")
             case "furniture", "manualFurniture": add("柱・ページ番号の保留内容を確認してください。")

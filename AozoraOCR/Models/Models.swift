@@ -27,6 +27,7 @@ struct OCRResult: Codable, Equatable, Sendable {
     var continuesFromPreviousPage: Bool = false
     var continuesToNextPage: Bool = false
     var uncertainTexts: [String] = []
+    var illustrations: [OCRIllustration]? = nil
 }
 enum InferenceBackend: String, Codable, CaseIterable, Sendable {
     case embedded, external
@@ -87,6 +88,7 @@ struct OCRPage: Codable, Identifiable, Equatable, Sendable {
     /// Visual candidate and manual selection do not replace OCR content or exclude a page.
     var suggestedPageType: PageType? = nil
     var pageTypeOverride: PageType? = nil
+    var illustrationState: IllustrationState? = nil
 }
 struct BookProject: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
