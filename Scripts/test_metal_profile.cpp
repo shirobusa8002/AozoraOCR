@@ -1,0 +1,36 @@
+// c++ -std=c++17 Scripts/test_metal_profile.cpp -o .build/test-metal-profile && .build/test-metal-profile
+#include "../Engine/metal-profile.h"
+#include <cassert>
+
+int main() {
+    using namespace ocr_profile;
+    using Decode = MetalProfile::Decode;
+    const MetalProfile::Key key{"MUL_MAT", "iq3_s", {6656, 17920, 1, 1}, {6656, 1, 1, 1}, 1};
+    metal.reset(false);
+    { Decode disabled(metal, true, 1, 8); assert(!metal.sampling()); }
+    metal.reset(true);
+    { Decode prompt(metal, false, 1, 8); assert(!metal.sampling()); }
+    { Decode batch(metal, true, 2, 8); assert(!metal.sampling()); }
+    { Decode early(metal, true, 1, 7); assert(!metal.sampling()); }
+    {
+        Decode sample(metal, true, 1, 8);
+        assert(metal.sampling());
+        metal.record(key, 1, 1.001);
+        metal.record(key, 2, 2.002);
+        auto other = key;
+        std::get<2>(other)[1] += 1;
+        metal.record(other, 3, 3.003);
+        metal.record(key, 0, 2);
+        metal.record(key, 1, 1);
+        metal.record(key, 2, 1);
+        metal.record(key, 1, NAN);
+    }
+    assert(!metal.sampling());
+    metal.record(key, 1, 2);
+    const auto report = metal.snapshot();
+    assert(report.groups.size() == 2 && report.groups.at(key).calls == 2);
+    assert(std::abs(report.groups.at(key).ms - 3) < 1e-8);
+    assert(report.invalid_timestamps == 4);
+    metal.reset(true);
+    assert(metal.snapshot().groups.empty() && metal.snapshot().invalid_timestamps == 0);
+}
