@@ -39,4 +39,26 @@ for mixed in [false, true] {
     let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
     try bitmap.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent(mixed ? "mixed.png" : "illustration.png"))
 }
+// Optional strict reference for the developer comparison, separate from the
+// signed runtime's regression corpus. The frame coordinates use a top-left origin.
+if CommandLine.arguments.dropFirst(2).contains("--comparison") {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let bundled = root.appendingPathComponent("AozoraOCR/Resources/RuntimeFixtures")
+    let data = try Data(contentsOf: bundled.appendingPathComponent("fixtures.json"))
+    guard var document = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+          var fixtures = document["fixtures"] as? [[String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
+    let reference: [String: Any] = [
+        "pageType": "illustration", "pageNumber": NSNull(), "runningHeaders": [], "blocks": [],
+        "continuesFromPreviousPage": false, "continuesToNextPage": false, "uncertainTexts": [],
+        "illustrations": [["x": 70.0 / 800, "y": (1000.0 - 180 - 600) / 1000,
+                           "width": 500.0 / 800, "height": 600.0 / 1000, "beforeBlock": 0, "description": ""]]
+    ]
+    fixtures.append(["id": "illustration", "image": "illustration.png",
+                     "maximumCharacterErrors": 0, "expected": reference])
+    document["fixtures"] = fixtures
+    let image = try Data(contentsOf: bundled.appendingPathComponent("vertical.jpg"))
+    try image.write(to: directory.appendingPathComponent("vertical.jpg"), options: .atomic)
+    try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys])
+        .write(to: directory.appendingPathComponent("fixtures.json"), options: .atomic)
+}
 print(directory.path)
