@@ -108,6 +108,19 @@ echo "$?"
 - `--comparison` で作る比較対象は同梱の縦書き原稿と図形のみの挿絵の2ページです。同時に生成する `mixed.png` は対象外です。同梱原稿だけを試す場合は第3引数に `AozoraOCR/Resources/RuntimeFixtures` を指定します。
 - 第4引数は周回数（1〜100）です。各周で両プロセスを起動し直し、奇数周はHTTP、偶数周は専用プロセスから始めます。各経路ではモデルを保持し、原稿順に1回ずつ処理します。再試行はありません。送信本文は実行中に各ページ1回だけ作成し、全周・両経路で同じバイト列を使います。別の実行と比較するときは `bodySHA256` を確認します。
 
+### 合成原稿の事前検査
+
+次のコマンドはモデルを読み込みません。生成先を分けると速度比較用の2ページを維持できます。
+
+```sh
+swift Scripts/generate_illustration_fixture.swift .build/ocr-engine/extended --extended-comparison
+.build/ocr-engine/compare-engine --inspect-corpus .build/ocr-engine/extended
+```
+
+拡張版は従来の2ページに、同じ文を分けた縦書き2ページ（番号、柱、傍点あり）、白紙、本文と挿絵の混在ページを加えます。実モデルで試すときは第3引数をこの生成先に替え、集計に `--pages 6` を指定します。AppKitの描画倍率や色空間は実行環境に依存します。比較中は同じ生成済み原稿を使い、別の実行の時間を合算しないでください。
+
+[検査結果](../Scripts/EngineComparison/CorpusInspection.swift) の `distinctPreparedImages` は前処理後の画像の種類数、`duplicateOf` は重複ページと初出ページの組です。ページ順は1から始まります。`pagesWithReference` は正解に各要素があるページ数を示します。`inconsistentAfterPages` は次ページと継続指定が矛盾する箇所、`invalidIllustrationsOnPages` は挿絵の範囲や挿入位置の不備です。画像が30種類あっても、独立した実スキャンであることや転記の正しさは別途確認します。
+
 ### 比較結果の読み方
 
 標準出力は各周・各ページにつき1行のJSONです。比較CLIの記録には本文、推論内容、画像、認証情報を含めません。子プロセスの標準出力にはOCR結果が含まれるため、計測ログには比較CLIの出力だけを保存します。
@@ -122,6 +135,8 @@ echo "$?"
 `sameOutput` は最終メッセージのUTF-8バイト列と終了理由の一致、2周目以降の `baselineStable` は初回HTTPとの一致です。`accepted` は `stop` で終了し、OCR結果を解析でき、既存の回帰基準を満たし、挿絵の配列（範囲・掲載位置・説明文を含む）が正解と完全に一致した場合に真になります。本文には原稿ごとの許容誤り数があります。
 
 `illustrationDifferences` は配列がない場合に `missingArray`、件数が異なる場合に `count` を返します。件数が同じ場合は配列順に比較し、異なる項目だけを `bounds`（範囲）、`beforeBlock`（掲載位置）、`description`（説明文）で示します。OCR結果を解析できなければこの項目は出力されません。
+
+挿絵の正解があり件数が同じ場合、`illustrationOverlap` は画像内の各枠について、正解面積を覆う割合（`coverage`）、共通部分と和集合の面積比（`intersectionOverUnion`）、正解全体を含むか（`containsReference`）、ページ全体か（`wholePage`）を配列順に返します。無効な枠は `null` です。全体を覆っていても範囲が違えば厳密な照合には合格しません。
 
 `pageChecks` は番号の一致（`matched`）、欠落（`missing`）、番号のない原稿での検出（`unexpected`）、誤読（`wrong`）を区別します。ページ種別と柱の一致、判読不明箇所の有無も記録します。値そのものは含めません。番号の欠落を許す原稿でも、取得率は別に確認します。
 
