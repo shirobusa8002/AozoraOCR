@@ -66,6 +66,23 @@ import Foundation
         precondition(topHalf.lostInterior > full.darkInterior / 2 && topHalf.lostInterior < full.darkInterior)
     }
 
+    static func checkPairProfile() {
+        func sample(_ width: Int, count: Int = 3, functions: [String] = ["kernel_mul_mv_iq3_xxs_f32"]) -> MetalSample {
+            let group = MetalSample.Group(op: "MUL_MAT", sourceType: "iq3_xxs",
+                lhs: [6656,19968,1,1], rhs: [6656,width,1,1], nodes: 1, calls: 120, gpuMS: 42,
+                functions: functions, matrixBytes: 50878464)
+            return MetalSample(afterTokens: 8, invalidTimestamps: 0, groups: [group], samples: count)
+        }
+        let both = sample(2), tail = sample(1)
+        precondition(PairProfile(both: both, tail: tail, tailDecodes: 41).valid(pairedDecodes: 100))
+        precondition(PairProfile(both: both, tail: sample(1, count: 1), tailDecodes: 9).valid(pairedDecodes: 41))
+        for bad in [tail, sample(2, count: 1), sample(2, functions: []), sample(2, functions: ["unknown"])] {
+            precondition(!PairProfile(both: bad, tail: tail, tailDecodes: 60).valid(pairedDecodes: 100))
+        }
+        precondition(!PairProfile(both: both, tail: both, tailDecodes: 50).valid(pairedDecodes: 100))
+        precondition(!PairProfile(both: both, tail: tail, tailDecodes: 0).valid(pairedDecodes: 100))
+    }
+
     static func checkQualityAudit() throws {
         let marked = "時計［＃「時計」に傍点］"
         let start = OCRResult(pageType: .body, blocks: [.init(type: .paragraph, text: "時計と" + marked + "の")],
@@ -399,6 +416,7 @@ import Foundation
         let corpus = try RuntimeRegressionCorpus.load(directory: directory)
         try checkCorpus(corpus)
         try checkQualityAudit()
+        checkPairProfile()
         try checkSyntheticInk()
         let fixture = corpus.fixtures[0]
         try checkScoring(fixture)
