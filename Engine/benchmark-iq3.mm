@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import "iq3-rows.h"
+#import "iq3-pair.h"
 
 #include <algorithm>
 #include <array>
@@ -67,17 +68,19 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     return state;
 }
 
+enum class Dispatch { single, sequential, grid, fused };
+
 template<typename Block>
 struct Problem {
     int k, m;
     id<MTLBuffer> matrix, input, output;
 
-    Problem(id<MTLDevice> dev, int k, int m) : k(k), m(m) {
+    Problem(id<MTLDevice> dev, int k, int m, int vectors = 1) : k(k), m(m) {
         if (k % QK_K || k < 1024 || m % 16) { throw std::runtime_error("Unsupported shape"); }
         const size_t blocks = size_t(k / QK_K) * m;
         matrix = [dev newBufferWithLength:blocks * sizeof(Block) options:MTLResourceStorageModeShared];
-        input = [dev newBufferWithLength:k * sizeof(float) options:MTLResourceStorageModeShared];
-        output = [dev newBufferWithLength:m * sizeof(float) options:MTLResourceStorageModeShared];
+        input = [dev newBufferWithLength:vectors * k * sizeof(float) options:MTLResourceStorageModeShared];
+        output = [dev newBufferWithLength:vectors * m * sizeof(float) options:MTLResourceStorageModeShared];
         if (!matrix || !input || !output) { throw std::runtime_error("Buffer allocation failed"); }
 
         std::mt19937 rng(13743);
@@ -90,11 +93,18 @@ struct Problem {
         }
     }
 
-    double measure(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state, int rows) {
+    double measure(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state, int rows,
+                   Dispatch mode = Dispatch::single) {
+        const int count = mode == Dispatch::grid || mode == Dispatch::fused ? 2 : 1;
+        const int calls = mode == Dispatch::sequential ? 2 : 1;
+        const uint64_t step = k * sizeof(float);
+        if (input.length != step * count * calls || output.length != m * sizeof(float) * count * calls) {
+            throw std::runtime_error("Vector count does not match buffers");
+        }
         const uint64_t stride = k / QK_K * sizeof(Block);
         ggml_metal_kargs_mul_mv args = {
             k, m, 1, sizeof(Block), stride, matrix.length, matrix.length,
-            k, 1, 1, sizeof(float), input.length, input.length, input.length, m, 1, rows, 1, 1
+            k, count, 1, sizeof(float), step, step * count, step * count, m, count, rows, 1, 1
         };
         // Poison output before each dispatch to catch unwritten rows.
         std::memset(output.contents, 0xff, output.length);
@@ -104,11 +114,14 @@ struct Problem {
         [enc setComputePipelineState:state];
         [enc setBytes:&args length:sizeof(args) atIndex:0];
         [enc setBuffer:matrix offset:0 atIndex:1];
-        [enc setBuffer:input offset:0 atIndex:2];
-        [enc setBuffer:output offset:0 atIndex:3];
         [enc setThreadgroupMemoryLength:Layout<Block>::scratch atIndex:0];
-        [enc dispatchThreadgroups:MTLSizeMake(m / (rows * Layout<Block>::nsg), 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(32, Layout<Block>::nsg, 1)];
+        // Give both baseline launches one command buffer and one GPU timing interval.
+        for (int i = 0; i < calls; ++i) {
+            [enc setBuffer:input offset:i * step atIndex:2];
+            [enc setBuffer:output offset:i * m * sizeof(float) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake(m / (rows * Layout<Block>::nsg), mode == Dispatch::grid ? 2 : 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(32, Layout<Block>::nsg, 1)];
+        }
         [enc endEncoding];
         [buffer commit];
         [buffer waitUntilCompleted];
