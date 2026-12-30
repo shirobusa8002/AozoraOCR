@@ -261,6 +261,18 @@ class SummaryTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 summarize([dict(row, **change)], 1, 2)
 
+        fixed = dict(round=1, fixedFirst=False, stockDecodes=5, fixedDecodes=5, fixedCalls=280,
+                     bodySHA256=row["bodySHA256"], baselineStable=[True]*2, sameOutput=[True]*2,
+                     stock=result(7, 10, 10), fixed=result(6, 8, 8))
+        summary = summarize([fixed], 1, 2)
+        self.assertEqual(summary["mode"], "compare-fixed-s")
+        self.assertEqual(summary["paired"]["totalMS"]["medianSavedPercent"], 20)
+        self.assertNotIn("paired", summarize([dict(fixed, baselineStable=[True]*2, sameOutput=[False]*2)], 1, 2))
+        for change in [dict(fixedCalls=0), dict(fixedCalls=279), dict(stockDecodes=0), dict(fixedFirst=True),
+                       dict(stock=result(7, 10, 17)), dict(fixed=result(6, 8, 14))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize([dict(fixed, **change)], 1, 2)
+
     def test_pair_profile_keeps_function_sequences_and_separate_phases(self):
         def sample(width):
             group = dict(op="MUL_MAT", sourceType="iq3_xxs", lhs=[256, 16, 1, 1], rhs=[256, width, 1, 1],
