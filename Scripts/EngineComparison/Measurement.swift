@@ -100,6 +100,24 @@ enum IllustrationDifference: String, Encodable {
     }
 }
 
+// A missing number may be tolerated by the corpus. A wrong number never is.
+// Keep the observed values (including running headers) out of the report.
+struct PageChecks: Encodable {
+    enum NumberStatus: String, Encodable { case matched, missing, unexpected, wrong }
+    let pageNumber: NumberStatus
+    let pageTypeMatches, runningHeadersMatch, hasUncertainTexts: Bool
+
+    init(_ result: OCRResult, expected: OCRResult) {
+        if result.pageNumber == expected.pageNumber { pageNumber = .matched }
+        else if result.pageNumber == nil { pageNumber = .missing }
+        else if expected.pageNumber == nil { pageNumber = .unexpected }
+        else { pageNumber = .wrong }
+        pageTypeMatches = result.pageType == expected.pageType
+        runningHeadersMatch = result.runningHeaders == expected.runningHeaders
+        hasUncertainTexts = !result.uncertainTexts.isEmpty
+    }
+}
+
 struct Measurement: Encodable {
     let timings: Timings
     let elapsedMS: Double
@@ -109,6 +127,7 @@ struct Measurement: Encodable {
     let imageEncodeCalls, grammarCalls, peakRSSBytes: Int?
     let metal: MetalSample?
     let metric: RuntimePageMetric?
+    let pageChecks: PageChecks?
     let illustrationDifferences: [IllustrationDifference]?
     let continuityMatches, illustrationsMatch, accepted: Bool
 
@@ -125,6 +144,7 @@ struct Measurement: Encodable {
         metal = reply.metal
         guard let result = try? JSONDecoder().decode(OCRResult.self, from: Data(reply.content.utf8)) else {
             metric = nil
+            pageChecks = nil
             continuityMatches = false
             illustrationDifferences = nil
             illustrationsMatch = false
@@ -133,6 +153,7 @@ struct Measurement: Encodable {
         }
         let score = RuntimeRegressionCorpus.metric(fixture: fixture, result: result, seconds: elapsedMS / 1000)
         metric = score
+        pageChecks = PageChecks(result, expected: fixture.expected)
         continuityMatches = result.continuesToNextPage == fixture.expected.continuesToNextPage &&
             result.continuesFromPreviousPage == fixture.expected.continuesFromPreviousPage
         let reference = fixture.expected.illustrations ?? []

@@ -25,6 +25,21 @@ import Foundation
         precondition(score.accepted && score.continuityMatches && score.illustrationsMatch)
         let report = String(decoding: try JSONEncoder().encode(score), as: UTF8.self)
         precondition(!report.contains("private") && !report.contains(result.blocks[0].text))
+        precondition(score.pageChecks?.pageNumber == .matched)
+        var missing = result
+        missing.pageNumber = nil
+        let allowed = Measurement(try reply(encode(missing)), fixture: fixture)
+        precondition(allowed.accepted && allowed.pageChecks?.pageNumber == .missing)
+        var incorrect = result
+        incorrect.pageNumber = "private number"
+        let rejected = Measurement(try reply(encode(incorrect)), fixture: fixture)
+        precondition(!rejected.accepted && rejected.pageChecks?.pageNumber == .wrong)
+        incorrect.runningHeaders = ["private header"]
+        incorrect.uncertainTexts = ["private text"]
+        let checks = PageChecks(incorrect, expected: missing)
+        precondition(checks.pageNumber == .unexpected && !checks.runningHeadersMatch && checks.hasUncertainTexts)
+        let metadata = try JSONEncoder().encode(checks)
+        precondition(!String(decoding: metadata, as: UTF8.self).contains("private"))
 
         let truncated = try reply(text, finish: "length")
         precondition(!correct.matches(truncated) && !Measurement(truncated, fixture: fixture).accepted)
