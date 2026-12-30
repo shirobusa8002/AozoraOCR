@@ -294,16 +294,84 @@ static bool run_pairs(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * s
     return ok;
 }
 
+// Keep the old grid path as an untimed check on the shared implementation.
+// MMA is the sole timing baseline and bitwise acceptance reference.
+static bool compare_mma(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source, NSString * path) {
+    auto mma = mma_pipeline(dev, path);
+    auto shared = pipeline<block_iq3_xxs>(dev, aozora_pair_source(source, true), 4);
+    auto grid = pipeline<block_iq3_xxs>(dev, source, 4);
+    Problem<block_iq3_xxs> p(dev, 6656, 19968, 2);
+    std::mt19937 rng(6656);
+    std::vector<float> reference(2*p.m), control(2*p.m);
+    auto * out = static_cast<float *>(p.output.contents);
+    bool exact = true;
+    std::puts("input,pass,first,mma_us,shared_us,different_f32,max_abs,relative_l2");
+    for (int pair = 0; pair < 3; ++pair) {
+        auto * x = static_cast<float *>(p.input.contents);
+        for (int i = 0; i < 2*p.k; ++i) { x[i] = (int(rng() % 65536) - 32768) / 32768.f; }
+        p.measure(queue, grid, 4, Dispatch::grid);
+        std::memcpy(control.data(), out, p.output.length);
+        p.measure(queue, mma, 4, Dispatch::mma);
+        std::memcpy(reference.data(), out, p.output.length);
+        p.measure(queue, shared, 4, Dispatch::fused);
+        if (std::memcmp(control.data(), out, p.output.length)) {
+            throw std::runtime_error("Shared output differs from grid");
+        }
+        int different = 0;
+        double maxAbs = 0, diff2 = 0, norm2 = 0;
+        for (int j = 0; j < 2*p.m; ++j) {
+            if (!std::isfinite(reference[j]) || !std::isfinite(out[j])) {
+                throw std::runtime_error("Nonfinite or missing MMA/shared output");
+            }
+            different += std::memcmp(&reference[j], out+j, sizeof(float)) != 0;
+            const double delta = double(reference[j]) - out[j];
+            maxAbs = std::max(maxAbs, std::abs(delta));
+            diff2 += delta * delta;
+            norm2 += double(reference[j]) * reference[j];
+        }
+        if (!(norm2 > 0) || std::equal(reference.begin(), reference.begin()+p.m, reference.begin()+p.m)) {
+            throw std::runtime_error("Invalid MMA reference");
+        }
+        exact &= different == 0;
+        // Give both kernels 18 untimed passes to settle GPU clocks.
+        for (int pass = -18; pass < 18; ++pass) {
+            @autoreleasepool {
+                const bool sharedFirst = (pass + pair + 18) % 2;
+                double times[2]{};
+                for (int i = 0; i < 2; ++i) {
+                    const bool candidate = (i == 0) == sharedFirst;
+                    times[candidate] = p.measure(queue, candidate ? shared : mma, 4,
+                                                 candidate ? Dispatch::fused : Dispatch::mma);
+                    if (std::memcmp(candidate ? control.data() : reference.data(), out, p.output.length)) {
+                        throw std::runtime_error("Unstable MMA/shared output");
+                    }
+                }
+                if (pass < 0) { continue; }
+                std::printf("%d,%d,%s,%.6f,%.6f,%d,%.9g,%.9g\n", pair+1, pass+1,
+                            sharedFirst ? "shared" : "mma", times[0], times[1],
+                            different, maxAbs, std::sqrt(diff2/norm2));
+            }
+        }
+    }
+    return exact;
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
             const bool xxs = argc == 3 && std::strcmp(argv[2], "--iq3-xxs") == 0;
             const bool paired = argc == 3 && std::strcmp(argv[2], "--pair") == 0;
-            if (argc != 2 && !xxs && !paired) { throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair]"); }
+            const bool mma = argc == 3 && std::strcmp(argv[2], "--pair-mma") == 0;
+            if (argc != 2 && !xxs && !paired && !mma) { throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma]"); }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
+            if (!source) { throw std::runtime_error("Cannot read generated mul_mv source"); }
+            if (mma) {
+                NSString * path = [@(argv[1]).stringByDeletingPathExtension stringByAppendingString:@"_mma.metal"];
+                return compare_mma(dev, queue, source, path) ? 0 : 1;
+            }
             if (paired) {
                 std::puts("type,columns,rows,mode,samples,median_gpu_us,median_saved_percent,mismatched_vectors");
                 bool ok = run_pairs<block_iq3_s>(dev, queue, source);
