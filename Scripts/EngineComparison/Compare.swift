@@ -39,15 +39,16 @@ struct Compare {
         let pair = arguments.count == 6 && arguments[5] == "--compare-pair"
         let book = arguments.count == 6 && arguments[5] == "--compare-book"
         let audit = arguments.count == 5 && arguments[4] == "--audit-synthetic"
+        let profilePair = arguments.count == 5 && arguments[4] == "--profile-pair"
         guard (5...6).contains(arguments.count),
               let experiment = Experiment(rawValue: arguments.count == 6 && !pair && !book ? arguments[5] : ""),
               arguments.count == 5 || pair || book || experiment != .standard,
-              let rounds = audit ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair | --compare-book]\n       compare-engine worker runtime corpus --audit-synthetic\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+              let rounds = (audit || profilePair) ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-pair | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
-        if pair || book || experiment != .standard {
+        if pair || book || profilePair || experiment != .standard {
             FileHandle.standardError.write(Data("Metal experiments require an arm64 worker and CLI.\n".utf8))
             exit(2)
         }
@@ -60,7 +61,7 @@ struct Compare {
             try manifest.verifyFiles(in: runtime)
             guard manifest.commit == RuntimeManifest.bundledCommit else { throw OCRClientError.invalidResponse }
             let corpus = try RuntimeRegressionCorpus.load(directory: directory)
-            if pair && corpus.fixtures.count != 2 {
+            if (pair || profilePair) && corpus.fixtures.count != 2 {
                 FileHandle.standardError.write(Data("Page-pair comparison requires exactly two fixtures.\n".utf8))
                 exit(2)
             }
@@ -69,9 +70,32 @@ struct Compare {
                 exit(2)
             }
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
-            if pair && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
+            if (pair || profilePair) && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
+            if profilePair {
+                struct Report: Encodable {
+                    let bodySHA256: [String]
+                    let pairedDecodes: Int
+                    let profile: PairProfile
+                    let sameOutput, accepted: [Bool]
+                    let generatedTokens: [Int]
+                }
+                let measured = try engines.direct(pages, mode: .profilePair)
+                guard let profile = measured.replies.last?.pairProfile,
+                      let count = measured.replies.last?.pairedDecodes else { throw MetalSampleError.unexpectedOrIncomplete }
+                let baseline = try engines.direct(pages, mode: .pair)
+                let matches = zip(measured.replies, baseline.replies).map { $0.matches($1) }
+                let accepted = pages.indices.map { i in
+                    Measurement(measured.replies[i], fixture: pages[i].fixture).accepted &&
+                    Measurement(baseline.replies[i], fixture: pages[i].fixture).accepted
+                }
+                let report = Report(bodySHA256: pages.map(\.digest), pairedDecodes: count, profile: profile,
+                                    sameOutput: matches, accepted: accepted,
+                                    generatedTokens: measured.replies.map { $0.timings.predicted_n })
+                try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data([10]))
+                exit(matches.contains(false) ? 1 : accepted.contains(false) ? 3 : 0)
+            }
             if book { exit(try BookTrial.run(engines, inputs: pages, directory: directory, rounds: rounds, encoder: encoder)) }
             if pair { exit(try PagePairTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
             if audit {

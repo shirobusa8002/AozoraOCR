@@ -46,6 +46,8 @@ struct MetalSample: Codable {
         let lhs, rhs: [Int]
         let nodes, calls: Int
         let gpuMS: Double
+        var functions: [String]?
+        var matrixBytes: Int?
 
         var isValid: Bool {
             !op.isEmpty && !sourceType.isEmpty && lhs.count == 4 && rhs.count == 4 &&
@@ -55,9 +57,28 @@ struct MetalSample: Codable {
 
     let afterTokens, invalidTimestamps: Int
     let groups: [Group]
+    var samples: Int?
 
     var isComplete: Bool {
         afterTokens == 8 && invalidTimestamps == 0 && !groups.isEmpty && groups.allSatisfy(\.isValid)
+    }
+}
+
+struct PairProfile: Codable {
+    let both, tail: MetalSample
+    let tailDecodes: Int
+
+    func valid(pairedDecodes: Int) -> Bool {
+        func check(_ sample: MetalSample, count: Int, width: Int) -> Bool {
+            let expected = [9, 25, 41].filter { $0 <= count }.count
+            guard expected > 0, sample.samples == expected, sample.isComplete else { return false }
+            let matrices = sample.groups.filter { $0.op == "MUL_MAT" }
+            return !matrices.isEmpty && matrices.allSatisfy {
+                $0.rhs[1] == width && ($0.matrixBytes ?? 0) > 0 &&
+                $0.functions?.isEmpty == false && $0.functions?.contains("unknown") == false
+            }
+        }
+        return check(both, count: pairedDecodes, width: 2) && check(tail, count: tailDecodes, width: 1)
     }
 }
 
@@ -74,6 +95,7 @@ struct Reply: Decodable {
     var iq3Rows2Calls: Int?
     var iq3XXSRows2Calls: Int?
     var pairedDecodes: Int?
+    var pairProfile: PairProfile?
     var pageIndex: Int?
 
     static func http(_ data: Data, elapsed: Double) throws -> Reply {
