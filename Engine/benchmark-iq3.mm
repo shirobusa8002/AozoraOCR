@@ -76,7 +76,10 @@ static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path, bool fixed
     NSError * error = nil;
     NSString * source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
     if (!source) { throw std::runtime_error(error.localizedDescription.UTF8String); }
-    if (fixed) { source = aozora_fixed_mma_source(source); }
+    if (fixed) {
+        source = aozora_fixed_mma_source(source);
+        if (!source) { throw std::runtime_error("Unexpected b13743 MMA shader layout"); }
+    }
     MTLCompileOptions * options = [MTLCompileOptions new];
     options.preprocessorMacros = @{@"GGML_METAL_EMBED_LIBRARY": @"1"};
     id<MTLLibrary> library = [dev newLibraryWithSource:source options:options error:&error];
@@ -105,6 +108,7 @@ static id<MTLComputePipelineState> mma_pipeline(id<MTLDevice> dev, id<MTLLibrary
     if (fixedK || fixedM) {
         if (Layout<Block>::xxs || nt != 4) { throw std::runtime_error("Expected IQ3_S nt4"); }
         entry = aozora_fixed_entry(fixedK, fixedM);
+        if (!entry) { throw std::runtime_error("Unsupported IQ3_S shape"); }
     }
     id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
