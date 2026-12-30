@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <sys/resource.h>
@@ -56,12 +57,14 @@ static json metal_report() {
             {"invalidTimestamps", sample.invalid_timestamps}, {"groups", std::move(groups)}};
 }
 
-static json infer(server_routes & routes, std::string body, bool profile_metal) {
+static json infer(server_routes & routes, std::string body, bool profile_metal, bool paired = false) {
     const std::function<bool()> stop = [] { return false; };
     server_http_req request{{}, {}, "/v1/chat/completions", "", std::move(body), {}, stop};
-    ocr_profile::image.reset();
-    ocr_profile::grammar.reset();
-    ocr_profile::metal.reset(profile_metal);
+    if (!paired) {
+        ocr_profile::image.reset();
+        ocr_profile::grammar.reset();
+        ocr_profile::metal.reset(profile_metal);
+    }
     const auto start = Clock::now();
     auto response = routes.post_chat_completions(request);
     const auto elapsed = milliseconds(start);
@@ -75,11 +78,12 @@ static json infer(server_routes & routes, std::string body, bool profile_metal) 
     json reply = {{"content", choice.at("message").at("content")},
             {"finish_reason", choice.at("finish_reason")},
             {"timings", result.at("timings")}, {"elapsed_ms", elapsed},
-            {"image_encode_ms", ocr_profile::image.ns.load() / 1e6},
-            {"image_encode_calls", ocr_profile::image.calls.load()},
-            {"grammar_ms", ocr_profile::grammar.ns.load() / 1e6},
-            {"grammar_calls", ocr_profile::grammar.calls.load()},
             {"peak_rss_bytes", peak_rss_bytes()}};
+    if (paired) { return reply; } // Process-wide counters cannot be attributed to one page.
+    reply["image_encode_ms"] = ocr_profile::image.ns.load() / 1e6;
+    reply["image_encode_calls"] = ocr_profile::image.calls.load();
+    reply["grammar_ms"] = ocr_profile::grammar.ns.load() / 1e6;
+    reply["grammar_calls"] = ocr_profile::grammar.calls.load();
     if (profile_metal) {
         reply["metal"] = metal_report();
     }
@@ -110,6 +114,22 @@ static int serve(common_params & params) {
         std::string body;
         while (std::getline(std::cin, body)) {
             validate_request(body);
+            if (params.n_parallel == 2) {
+                std::string second;
+                if (!std::getline(std::cin, second)) { throw std::invalid_argument("Missing second page"); }
+                validate_request(second);
+                ocr_profile::metal.paired_decodes = 0;
+                // Independent requests use separate server slots. Publish in book order.
+                auto other = std::async(std::launch::async, [&routes, page = std::move(second)]() mutable {
+                    return infer(routes, std::move(page), false, true);
+                });
+                std::cout << infer(routes, std::move(body), false, true).dump() << std::endl;
+                auto last = other.get();
+                last["pairedDecodes"] = ocr_profile::metal.paired_decodes.load();
+                last["peak_rss_bytes"] = peak_rss_bytes();
+                std::cout << last.dump() << std::endl;
+                continue;
+            }
             std::cout << infer(routes, std::move(body), profile_metal).dump() << std::endl;
         }
         if (!std::cin.eof()) {
@@ -136,6 +156,13 @@ int main(int argc, char ** argv) {
         params.model.path.empty() || params.mmproj.path.empty() || params.n_parallel != 1) {
         std::cerr << "Expected --model, --mmproj and --parallel 1" << std::endl;
         return 2;
+    }
+    const char * mode = std::getenv("AOZORA_PAGE_PAIR");
+    if (mode && std::string(mode) == "1") {
+        if (params.n_ctx != 8192 || params.kv_unified || !params.cont_batching ||
+            std::getenv("AOZORA_PROFILE_METAL") || std::getenv("AOZORA_IQ3_ROWS2")) { return 2; }
+        params.n_parallel = 2;
+        params.n_ctx = 16384;
     }
     llama_backend_init();
     llama_numa_init(params.numa);
