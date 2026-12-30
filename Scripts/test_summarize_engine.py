@@ -111,6 +111,20 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(first["failedChecks"], {"continuity": 1, "runningHeaders": 1, "unparseable": 1})
         self.assertEqual(second["illustrationDifferences"], {"bounds": 1})
 
+    def test_continuity_directions_must_agree_with_page_result(self):
+        self.controlled()
+        for row in self.rows:
+            for name in ("http", "direct", "candidate"):
+                item = row[name]
+                item.update(continuityMatches=False, accepted=False)
+                item["pageChecks"].update(fromPreviousMatches=row["page"] == 1, toNextMatches=row["page"] == 2)
+        first, second = summarize(self.rows, 3, 2)["http"]["qualityByPage"]
+        self.assertEqual(first["failedChecks"], {"continuity": 3, "toNext": 3})
+        self.assertEqual(second["failedChecks"], {"continuity": 3, "fromPrevious": 3})
+        self.rows[0]["direct"]["continuityMatches"] = True
+        with self.assertRaises(ValueError):
+            summarize(self.rows, 3, 2)
+
     def test_pair_within_round_and_exclude_incomparable_work(self):
         self.controlled()
         for row, control, trial in zip(self.rows, [2, 2, 5, 5, 9, 9], [1, 1, 8, 8, 8, 8]):

@@ -94,6 +94,14 @@ def page_quality(measurements):
             require(type(value) is bool)
             if value != expected:
                 counts[key] += 1
+        if "fromPreviousMatches" in checks or "toNextMatches" in checks:
+            start, end = checks["fromPreviousMatches"], checks["toNextMatches"]
+            require(type(start) is bool and type(end) is bool)
+            require(item["continuityMatches"] is (start and end))
+            if not start:
+                counts["fromPrevious"] += 1
+            if not end:
+                counts["toNext"] += 1
         fields = item["illustrationDifferences"]
         require(isinstance(fields, list) and item["illustrationsMatch"] is (not fields))
         require(set(fields) <= {"missingArray", "count", "bounds", "beforeBlock", "description"})
