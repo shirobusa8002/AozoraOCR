@@ -244,12 +244,13 @@ static double median(std::vector<double> times) {
     return (times[mid-1] + times[mid])/2;
 }
 
+// Balance both position and relative order within every six passes.
+static constexpr int orders[][3] = {{0,1,2},{1,2,0},{2,0,1},{2,1,0},{0,2,1},{1,0,2}};
+
 template<typename Block>
 static bool compare_pair(Problem<Block> p, id<MTLCommandQueue> queue, const Pipelines & states) {
     const Dispatch modes[] = {Dispatch::sequential, Dispatch::grid, Dispatch::fused};
     const char * names[] = {"serial", "grid", "shared"};
-    // Balance both position and relative order within every six passes.
-    const int orders[][3] = {{0,1,2},{1,2,0},{2,0,1},{2,1,0},{0,2,1},{1,0,2}};
     std::array<std::vector<double>, 3> times, saved;
     std::array<int, 3> mismatches{};
     std::mt19937 rng(6656);
@@ -362,20 +363,73 @@ static bool compare_mma(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString *
     return exact;
 }
 
+static bool compare_tiles(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * path) {
+    auto library = mma_library(dev, path);
+    constexpr int tiles[] = {4, 2, 1};
+    Pipelines states;
+    for (int i = 0; i < 3; ++i) { states[i] = mma_pipeline(dev, library, tiles[i]); }
+    Problem<block_iq3_xxs> p(dev, 6656, 19968, 2);
+    std::mt19937 rng(6656);
+    std::array<std::vector<float>, 3> outputs;
+    auto * out = static_cast<float *>(p.output.contents);
+    bool exact = true;
+    std::puts("input,pass,order,nt4_us,nt2_us,nt1_us,nt2_different_f32,nt1_different_f32");
+    for (int pair = 0; pair < 3; ++pair) {
+        auto * x = static_cast<float *>(p.input.contents);
+        for (int j = 0; j < 2*p.k; ++j) { x[j] = (int(rng() % 65536) - 32768) / 32768.f; }
+        auto launch = [&](int i) {
+            return p.measure(queue, states[i], 4, Dispatch::mma, tiles[i]);
+        };
+        int different[3]{};
+        for (int i = 0; i < 3; ++i) {
+            launch(i);
+            if (!std::all_of(out, out+2*p.m, [](float f) { return std::isfinite(f); }) ||
+                std::equal(out, out+p.m, out+p.m)) {
+                throw std::runtime_error("Invalid MMA tile output");
+            }
+            outputs[i].assign(out, out+2*p.m);
+            for (int j = 0; j < 2*p.m; ++j) {
+                different[i] += std::memcmp(&outputs[0][j], out+j, sizeof(float)) != 0;
+            }
+            exact &= different[i] == 0;
+        }
+        // All six permutations three times each, both before and after warmup.
+        for (int pass = -18; pass < 18; ++pass) {
+            @autoreleasepool {
+                const auto & order = orders[(pass+18+pair)%6];
+                double us[3]{};
+                for (int i : order) {
+                    us[i] = launch(i);
+                    if (std::memcmp(outputs[i].data(), out, p.output.length)) {
+                        throw std::runtime_error("Unstable MMA tile output");
+                    }
+                }
+                if (pass < 0) { continue; }
+                std::printf("%d,%d,%d%d%d,%.6f,%.6f,%.6f,%d,%d\n", pair+1, pass+1,
+                            tiles[order[0]], tiles[order[1]], tiles[order[2]],
+                            us[0], us[1], us[2], different[1], different[2]);
+            }
+        }
+    }
+    return exact;
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
             const bool xxs = argc == 3 && std::strcmp(argv[2], "--iq3-xxs") == 0;
             const bool paired = argc == 3 && std::strcmp(argv[2], "--pair") == 0;
             const bool mma = argc == 3 && std::strcmp(argv[2], "--pair-mma") == 0;
-            if (argc != 2 && !xxs && !paired && !mma) { throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma]"); }
+            const bool tiles = argc == 3 && std::strcmp(argv[2], "--mma-tiles") == 0;
+            if (argc != 2 && !xxs && !paired && !mma && !tiles) { throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles]"); }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
             if (!source) { throw std::runtime_error("Cannot read generated mul_mv source"); }
-            if (mma) {
+            if (mma || tiles) {
                 NSString * path = [@(argv[1]).stringByDeletingPathExtension stringByAppendingString:@"_mma.metal"];
+                if (tiles) { return compare_tiles(dev, queue, path) ? 0 : 1; }
                 return compare_mma(dev, queue, source, path) ? 0 : 1;
             }
             if (paired) {
