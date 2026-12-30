@@ -87,6 +87,42 @@ swiftc -O -parse-as-library AozoraOCR/Models/*.swift \
 `--runtime /path/to/AozoraOCR.app/Contents/Resources/Inference`で配布アプリ内のランタイムも検証できます。`--external`を指定すると従来の外部サーバーへ接続します。
 
 
+## 専用推論エンジンの比較
+
+開発用の [比較CLI](../Scripts/EngineComparison/Compare.swift) は、現行の内蔵HTTPサーバーと、同じb13743を使う [専用プロセス](../Engine/main.cpp) を順に起動します。専用プロセスはポートを開かず、パイプで要求と応答を渡します。配布用ランタイムは置き換えません。
+
+リポジトリのルートで実行します。実モデル比較にはアプリで使用するGGUFと画像プロジェクターが必要です。原稿の生成先には同名ファイルを上書きしてよい作業用ディレクトリを指定してください。
+
+```sh
+Scripts/build_inference.sh
+Scripts/build_ocr_engine.sh
+Scripts/build_engine_comparison.sh
+Scripts/build_engine_comparison.sh --test
+swift Scripts/generate_illustration_fixture.swift .build/ocr-engine/corpus --comparison
+.build/ocr-engine/compare-engine ".build/ocr-engine/$(uname -m)/aozora-engine" \
+  .build/inference/runtime .build/ocr-engine/corpus 1 > .build/ocr-engine/comparison.jsonl
+echo "$?"
+```
+
+- `--test` はビルド済みランタイムのマニフェストと模擬プロセスを使い、実モデルを読み込まずに採点、ログ、通信と異常終了処理を検査します。Intel向けに専用プロセスをビルドする場合は `ENGINE_ARCH=x86_64 Scripts/build_ocr_engine.sh` を使います。
+- `--comparison` で作る比較対象は同梱の縦書き原稿と図形のみの挿絵の2ページです。同時に生成する `mixed.png` は対象外です。同梱原稿だけを試す場合は第3引数に `AozoraOCR/Resources/RuntimeFixtures` を指定します。
+- 最後の引数は周回数（1〜100）です。各周で両プロセスを起動し直し、奇数周はHTTP、偶数周は専用プロセスから始めます。各経路ではモデルを保持し、原稿順に1回ずつ処理します。再試行はありません。送信本文は実行中に各ページ1回だけ作成し、全周・両経路で同じバイト列を使います。別の実行と比較するときは `bodySHA256` を確認します。
+
+### 比較結果の読み方
+
+標準出力は各周・各ページにつき1行のJSONです。比較CLIの記録には本文、推論内容、画像、認証情報を含めません。子プロセスの標準出力にはOCR結果が含まれるため、計測ログには比較CLIの出力だけを保存します。
+
+| 終了コード | 判定 |
+|---|---|
+| 0 | 全ページで最終出力が一致し、両経路とも原稿別の基準に合格 |
+| 1 | 同じ周の経路間で最終出力が異なる、またはHTTPの結果が初回から変化。精度不合格もある場合はこちらを優先 |
+| 2 | 引数、起動、通信、応答の読み取りなどで比較を完了できなかった |
+| 3 | 最終出力は一致したが、原稿別の基準に不合格 |
+
+`sameOutput` は最終メッセージのUTF-8バイト列と終了理由の一致、2周目以降の `baselineStable` は初回HTTPとの一致です。`accepted` は `stop` で終了し、OCR結果を解析でき、既存の回帰基準を満たし、挿絵の配列（範囲・掲載位置・説明文を含む）が正解と完全に一致した場合に真になります。本文には原稿ごとの許容誤り数があります。
+
+`elapsedMS` は1ページの往復時間です。`timings` の入力評価・生成、専用プロセスの `handlerMS`、画像エンコードと文法処理の時間は内訳なので加算しません。`prepareMS` は原稿ごとに1回、`httpLoadMS` と `directLoadMS` は周ごとに各1回だけ数えます。`peakRSSBytes` は専用プロセスの起動からその時点までの最大値です。アプリでの校正・保存・書き出しは上記の実モデル検証で別途確認します。
+
 ## 挿絵OCRの実モデル試験
 
 オリジナルの図形と縦書き本文を使う合成原稿は、`swift Scripts/generate_illustration_fixture.swift /tmp/aozora-illustrations`で生成します。上記のOCR検証CLIをビルドし、`mixed.png`と`illustration.png`をそれぞれ入力してください。`--output`を指定すると、登録した挿絵を含むプロジェクトの保存・再読込を検査し、TXT・Markdown・PNGを出力します。
