@@ -296,6 +296,18 @@ import Foundation
             precondition(body.utf8.elementsEqual(first!.utf8))
             var row: [String: Any] = ["content": "{}", "finish_reason": "stop", "elapsed_ms": 36,
                                       "timings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(timings))]
+            if getenv("AOZORA_PAGE_PAIR") != nil {
+                guard readLine() == body else { return }
+                row["content"] = "first"
+                row["peak_rss_bytes"] = 100
+                var data = try JSONSerialization.data(withJSONObject: row) + Data([10])
+                row["content"] = "second"
+                row["pairedDecodes"] = mode == "/pair-zero" ? 0 : 1
+                row["peak_rss_bytes"] = 110
+                data += try JSONSerialization.data(withJSONObject: row) + Data([10])
+                try FileHandle.standardOutput.write(contentsOf: data)
+                return
+            }
             if mode == "/unexpected" || (getenv("AOZORA_PROFILE_METAL") != nil && mode != "/missing") {
                 let group: [String: Any] = ["op": "MUL_MAT", "sourceType": "iq3_s", "nodes": 1,
                     "lhs": [6656, 1024, 1, 1], "rhs": [6656, 1, 1, 1], "calls": 3, "gpuMS": 1.5,
@@ -337,12 +349,32 @@ import Foundation
         let profiled = ["/profile", "/missing", "/invalid", "/empty"]
         let candidate = ["/rows2", "/legacy", "/inactive"]
         let xxs = ["/xxs", "/both", "/inactive-xxs"]
-        let ordinary = ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected", "/stray"]
+        let ordinary = ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected", "/stray",
+                        "/pair", "/pair-zero"]
         for mode in ordinary + profiled + candidate + xxs {
             let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
                                   manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
                                   settings: settings)
             let start = ContinuousClock.now
+            if mode.hasPrefix("/pair") {
+                do {
+                    _ = try worker.direct([page], mode: .pair)
+                    preconditionFailure("One page must not start paired inference")
+                } catch OCRClientError.invalidResponse {}
+                do {
+                    let run = try worker.direct([page, page], mode: .pair)
+                    precondition(mode == "/pair" && run.replies.map(\.content) == ["first", "second"])
+                    let inputs = [page, page]
+                    let pair = try PagePairTrial.Result(run, inputs: inputs, paired: true)
+                    let serial = try PagePairTrial.Result(run, inputs: inputs, paired: false)
+                    precondition(pair.firstMS == serial.firstMS && pair.firstMS <= pair.totalMS)
+                    precondition(serial.totalMS == pair.firstMS + pair.totalMS && pair.peakRSSBytes == 110)
+                    precondition(run.replies.last?.pairedDecodes == 1)
+                } catch is MetalSampleError {
+                    precondition(mode == "/pair-zero")
+                }
+                continue
+            }
             do {
                 let workerMode: WorkerMode = if profiled.contains(mode) { .profile }
                     else if candidate.contains(mode) { .rows2 }
