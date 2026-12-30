@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Summarize one complete compare-engine invocation, without printing OCR content."""
+import argparse
+import json
+import math
+import re
+import statistics
+import sys
+from pathlib import Path
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("inconsistent comparison")
+
+
+def positive(value):
+    require(type(value) in (int, float) and math.isfinite(value) and value > 0)
+    return value
+
+
+def distribution(values):
+    ordered = sorted(values)
+    return dict(minMS=ordered[0], medianMS=statistics.median(ordered),
+                p95MS=ordered[math.ceil(0.95 * len(ordered)) - 1], maxMS=ordered[-1])
+
+
+def summarize(rows, rounds, pages):
+    require(1 <= rounds <= 100 and pages > 0 and len(rows) == rounds * pages)
+    profiled = "metal" in rows[0]["direct"]
+    runs = []
+    equivalent, accurate = True, True
+    for index, row in enumerate(rows):
+        cycle, page = divmod(index, pages)
+        first = rows[page]
+        require(row["round"] == cycle + 1 and row["page"] == page + 1)
+        require(row["directFirst"] is (cycle % 2 == 1))
+        require(row["fixture"] == first["fixture"] and row["bodySHA256"] == first["bodySHA256"])
+        require(re.fullmatch("[0-9a-f]{64}", row["bodySHA256"]))
+        require(("metal" in row["direct"]) == profiled and "metal" not in row["http"])
+        require(type(row["sameOutput"]) is bool)
+        require(type(row.get("baselineStable")) is bool if cycle else "baselineStable" not in row)
+        equivalent &= row["sameOutput"] and row.get("baselineStable", True)
+        for backend in ("http", "direct"):
+            require(type(row[backend]["accepted"]) is bool)
+            accurate &= row[backend]["accepted"]
+            positive(row[backend]["elapsedMS"])
+            load = backend + "LoadMS"
+            require(positive(row[load]) == rows[cycle * pages][load])
+        if not page:
+            runs.append(rows[index:index + pages])
+
+    summary = dict(rounds=rounds, pages=pages, equivalent=equivalent, accurate=accurate,
+                   matchingOutputs=sum(r["sameOutput"] for r in rows),
+                   changedBaselines=sum(r.get("baselineStable") is False for r in rows),
+                   mode="metal" if profiled else "comparison")
+    for backend in ("http", "direct"):
+        result = dict(acceptedByPage=[sum(run[p][backend]["accepted"] for run in runs) for p in range(pages)])
+        if not profiled:
+            durations = [sum(row[backend]["elapsedMS"] for row in run) for run in runs]
+            totals = [duration + run[0][backend + "LoadMS"] for duration, run in zip(durations, runs)]
+            result.update(roundMS=durations, includingLoadMS=totals, roundStats=distribution(durations),
+                          includingLoadStats=distribution(totals),
+                          pageStats=[distribution(run[p][backend]["elapsedMS"] for run in runs) for p in range(pages)])
+        summary[backend] = result
+    if profiled:
+        summary["samples"] = [rank_sample(row["direct"]["metal"]) for row in rows]
+    return summary
+
+
+def rank_sample(sample):
+    require(sample["afterTokens"] == 8 and sample["invalidTimestamps"] == 0 and sample["groups"])
+    groups = []
+    totals = {}
+    for group in sample["groups"]:
+        op, source = group["op"], group["sourceType"]
+        require(re.fullmatch("[A-Za-z0-9_]+", op) and re.fullmatch("[A-Za-z0-9_]+", source))
+        duration = positive(group["gpuMS"])
+        for name in ("lhs", "rhs"):
+            shape = group[name]
+            require(len(shape) == 4 and all(type(n) is int and n >= 0 for n in shape))
+        for name in ("calls", "nodes"):
+            require(type(group[name]) is int and group[name] > 0)
+        groups.append({key: group[key] for key in ("op", "sourceType", "lhs", "rhs", "nodes", "calls", "gpuMS")})
+        key = op + "/" + source
+        totals[key] = totals.get(key, 0) + duration
+    return dict(sampledMS=sum(totals.values()),
+                byOpAndTypeMS=dict(sorted(totals.items(), key=lambda item: -item[1])),
+                groups=sorted(groups, key=lambda item: -item["gpuMS"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--rounds", type=int, required=True)
+    parser.add_argument("--pages", type=int, required=True)
+    args = parser.parse_args()
+    try:
+        with args.report.open(encoding="utf-8") as stream:
+            summary = summarize([json.loads(line) for line in stream], args.rounds, args.pages)
+        print(json.dumps(summary, indent=2, allow_nan=False))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, IndexError):
+        print("Incomplete or inconsistent comparison. Check report, rounds and pages.", file=sys.stderr)
+        return 2
+    return 1 if not summary["equivalent"] else (0 if summary["accurate"] else 3)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
