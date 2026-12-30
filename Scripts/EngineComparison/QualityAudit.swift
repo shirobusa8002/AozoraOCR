@@ -143,3 +143,35 @@ struct InkAudit: Encodable {
         lostBorder = clipped
     }
 }
+
+struct SyntheticAudit: Encodable {
+    let page: Int
+    let bodySHA256, sortedBodySHA256: String
+    let measurement: Measurement
+    let text: TextAudit
+    let boundaryBefore: BoundaryAudit?
+    let ink: InkAudit?
+
+    static func run(pages: [FrozenPage], directory: URL, replies: [Reply]) throws -> [Self] {
+        guard pages.map({ $0.fixture.id }) == ["vertical-book-page", "illustration", "continued-start",
+                "continued-end", "blank", "mixed"], replies.count == pages.count else {
+            throw OCRClientError.invalidResponse
+        }
+        let results = try replies.map { try JSONDecoder().decode(OCRResult.self, from: Data($0.content.utf8)) }
+        let sources = pages.map { directory.appendingPathComponent($0.fixture.image) }
+        let boundary = BoundaryAudit(expected: pages[2...3].map { $0.fixture.expected },
+                                     actual: Array(results[2...3]), sources: Array(sources[2...3]))
+        return try pages.enumerated().map { i, frozen in
+            let fixture = frozen.fixture
+            var ink: InkAudit?
+            if let expected = fixture.expected.illustrations, expected.count == 1,
+               let actual = results[i].illustrations, actual.count == 1 {
+                ink = try InkAudit(source: sources[i], expected: expected[0].rect, observed: actual[0].rect)
+            }
+            return SyntheticAudit(page: i + 1, bodySHA256: frozen.digest, sortedBodySHA256: frozen.sortedDigest,
+                measurement: Measurement(replies[i], fixture: fixture),
+                text: try TextAudit(reference: fixture, result: results[i]),
+                boundaryBefore: i == 3 ? boundary : nil, ink: ink)
+        }
+    }
+}

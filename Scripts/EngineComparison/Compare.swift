@@ -36,10 +36,11 @@ struct Compare {
                 exit(2)
             }
         }
+        let audit = arguments.count == 5 && arguments[4] == "--audit-synthetic"
         guard (5...6).contains(arguments.count),
               let experiment = Experiment(rawValue: arguments.count == 6 ? arguments[5] : ""),
               arguments.count == 5 || experiment != .standard,
-              let rounds = Int(arguments[4]), (1...100).contains(rounds) else {
+              let rounds = Int(audit ? "1" : arguments[4]), (1...100).contains(rounds) else {
             FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
@@ -60,6 +61,12 @@ struct Compare {
             let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
+            if audit {
+                let run = try engines.direct(pages)
+                let reports = try SyntheticAudit.run(pages: pages, directory: directory, replies: run.replies)
+                try FileHandle.standardOutput.write(contentsOf: encoder.encode(reports) + Data([10]))
+                exit(reports.allSatisfy { $0.measurement.accepted } ? 0 : 3)
+            }
             var firstBaseline: [Reply]?
             var equivalent = true, accurate = true
             for round in 1...rounds {
