@@ -38,8 +38,8 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     if ([source componentsSeparatedByString:marker].count != 2) {
         throw std::runtime_error("Unexpected IQ3 shader version");
     }
-    const bool separateEntry = !xxs && rows == 2;
-    NSString * variant = separateEntry ? aozora_with_iq3_rows2(source) :
+    const bool separateEntry = rows == 2;
+    NSString * variant = separateEntry ? aozora_with_iq3_rows2(source, xxs) :
         [source stringByReplacingOccurrencesOfString:marker
             withString:[NSString stringWithFormat:@"#define %@ %d\n", key, rows]];
     MTLCompileOptions * options = [MTLCompileOptions new];
@@ -57,7 +57,7 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     }
     [values setConstantValue:&split type:MTLDataTypeBool atIndex:FC_MUL_MV + 5];
     NSString * entry = xxs ? @"kernel_mul_mv_iq3_xxs_f32" : @"kernel_mul_mv_iq3_s_f32";
-    if (separateEntry) { entry = @"kernel_mul_mv_iq3_s_f32_rows2"; }
+    if (separateEntry) { entry = [entry stringByAppendingString:@"_rows2"]; }
     id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
     id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:fn error:&error];

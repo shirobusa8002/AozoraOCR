@@ -105,7 +105,7 @@ if(GGML_METAL)
     file(READ "${dir}/ggml-metal-device.m" code)
     insert_before(code "                lib = [device newLibraryWithSource:src options:options error:&error];"
         "                if (kind == GGML_METAL_LIB_MUL_MV && aozora_iq3_rows2_enabled()) {
-                    NSString * extended = [aozora_with_iq3_rows2(src) retain];
+                    NSString * extended = [aozora_with_iq3_rows2(src, false) retain];
                     [src release];
                     src = extended;
                 }")
