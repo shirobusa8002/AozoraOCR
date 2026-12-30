@@ -347,6 +347,31 @@ Apple Siliconで `Scripts/build_ocr_engine.sh` を実行後、他のGPU試験を
 
 CSVの1行は同一入力の3関数の測定です。`order` の421は4、2、1タイルの順を表します。`nt*_us` は2ベクトル分のGPU時間、`nt*_different_f32` は初回の4タイルとの不一致要素数です。増加率は行ごとに `100 * (候補時間 - nt4_us) / nt4_us` を求めてから中央値を取ります。
 
+### IQ3_Sの主要2形状でMMAタイル数を比較する
+
+Apple Siliconで `Scripts/build_ocr_engine.sh` を実行後、他のGPU試験を止めて実行します。
+
+```sh
+(
+  set -e
+  dir=$(mktemp -d .build/iq3-s-tiles.XXXXXX)
+  echo "$dir"
+  for round in 1 2 3; do
+    Scripts/benchmark_iq3.sh --mma-tiles-s > "$dir/$round.csv"
+    test "$(wc -l < "$dir/$round.csv")" -eq 109
+  done
+)
+```
+
+[単体試験](../Engine/benchmark-iq3.mm)は `kernel_mul_mv_mma_iq3_s_f32_nt{4,2,1}_rt1` を使います。CSVの `columns,rows` は重みの形状です。各周とも下表の順に各54組を測定します。重みは各形状で57,108,480バイトの合成IQ3_S、右入力はF32の2ベクトルです。
+
+| 重み | 右入力 | 出力要素数 | 起動グループ数（4 / 2 / 1タイル） |
+|---|---|---:|---:|
+| 6656 × 19968 | 6656 × 2 | 39,936 | 624 / 1248 / 2496 |
+| 19968 × 6656 | 19968 × 2 | 13,312 | 208 / 416 / 832 |
+
+両形状とも8 SIMDグループで、共有メモリ量、予熱、実行順、照合方法、終了コードは[IQ3_XXSのタイル数比較](#iq3_xxsのmmaタイル数を比較する)と共通です。測定値は形状ごとに集計し、各行の4タイルを基準にします。
+
 ### 2トークン生成のMetal診断
 
 Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成2ページの準備を済ませてから実行します。試行回数の引数は付けません。
