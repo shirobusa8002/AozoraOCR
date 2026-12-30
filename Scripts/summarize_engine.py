@@ -33,6 +33,34 @@ def distribution(values):
                 p95MS=ordered[math.ceil(0.95 * len(ordered)) - 1], maxMS=ordered[-1])
 
 
+def paired_stats(control, experiment):
+    # Pair within a round. Taking the ratio of two independent medians can
+    # discard order effects or report a difference from unrelated rounds.
+    savings = [a - b for a, b in zip(control, experiment)]
+    percent = [100 * saved / elapsed for saved, elapsed in zip(savings, control)]
+    return dict(savedMS=savings, savedPercent=percent, medianSavedPercent=statistics.median(percent),
+                fasterRounds=sum(saved > 0 for saved in savings))
+
+
+def add_controlled_stats(summary, rows, runs):
+    def workload(timing):
+        values = tuple(timing[key] for key in ("prompt_n", "predicted_n", "cache_n"))
+        require(all(type(n) is int and n >= 0 for n in values))
+        return values
+
+    for name in ("direct", "candidate"):
+        times = [sum(positive(r[name]["timings"]["predicted_ms"]) for r in run) for run in runs]
+        summary[name]["generationMS"] = times
+        summary[name]["peakRSSBytes"] = max(positive(row[name]["peakRSSBytes"]) for row in rows)
+    summary["matchedWorkloads"] = sum(
+        workload(row["direct"]["timings"]) == workload(row["candidate"]["timings"]) for row in rows)
+    if summary["equivalent"] and summary["matchedWorkloads"] == len(rows):
+        summary["paired"] = {
+            key: paired_stats(summary["direct"][key], summary["candidate"][key])
+            for key in ("generationMS", "roundMS", "includingLoadMS")
+        }
+
+
 def summarize(rows, rounds, pages):
     require(1 <= rounds <= 100 and pages > 0 and len(rows) == rounds * pages)
     controlled = "candidate" in rows[0]
@@ -102,6 +130,8 @@ def summarize(rows, rounds, pages):
         summary[backend] = result
     if profiled:
         summary["samples"] = [rank_sample(row["direct"]["metal"]) for row in rows]
+    if controlled:
+        add_controlled_stats(summary, rows, runs)
     return summary
 
 

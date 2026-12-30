@@ -62,9 +62,28 @@ class SummaryTests(unittest.TestCase):
         orders = [["http", "direct", "candidate"], ["candidate", "http", "direct"], ["direct", "candidate", "http"]]
         for row in self.rows:
             del row["directFirst"]
+            timings = dict(prompt_n=60, predicted_n=2, cache_n=0, predicted_ms=0.8)
+            row["direct"].update(timings=timings, peakRSSBytes=10)
             row.update(executionOrder=orders[row["round"] - 1], candidateLoadMS=30,
-                       candidate=dict(elapsedMS=0.9 * row["page"], iq3Rows2Calls=100, accepted=True),
+                       candidate=dict(elapsedMS=0.9 * row["page"], iq3Rows2Calls=100, accepted=True,
+                                      timings=dict(timings, predicted_ms=0.6), peakRSSBytes=11),
                        candidateMatchesDirect=True, candidateMatchesHTTP=True)
+
+    def test_pair_within_round_and_exclude_incomparable_work(self):
+        self.controlled()
+        for row, control, trial in zip(self.rows, [2, 2, 5, 5, 9, 9], [1, 1, 8, 8, 8, 8]):
+            row["direct"]["elapsedMS"] = control
+            row["candidate"]["elapsedMS"] = trial
+        summary = summarize(self.rows, 3, 2)
+        self.assertEqual(summary["direct"]["peakRSSBytes"], 10)
+        self.assertEqual(summary["paired"]["roundMS"]["savedMS"], [2, -6, 2])
+        self.assertAlmostEqual(summary["paired"]["roundMS"]["medianSavedPercent"], 100 / 9)
+        self.assertAlmostEqual(summary["paired"]["generationMS"]["medianSavedPercent"], 25)
+        self.assertEqual(summary["paired"]["includingLoadMS"]["fasterRounds"], 0)
+        self.rows[5]["candidate"]["timings"]["predicted_n"] = 3
+        summary = summarize(self.rows, 3, 2)
+        self.assertEqual(summary["matchedWorkloads"], 5)
+        self.assertNotIn("paired", summary)
 
     def test_controlled_checks_all_three_runs(self):
         self.controlled()
@@ -79,6 +98,7 @@ class SummaryTests(unittest.TestCase):
         self.rows[0].update(candidateMatchesDirect=False, candidateMatchesHTTP=False)
         result = summarize(self.rows, 3, 2)
         self.assertFalse(result["equivalent"])
+        self.assertNotIn("paired", result)
         self.assertEqual(result["matchingOutputs"], 5)
         self.assertEqual(result["httpMatchesDirect"], 6)
 
