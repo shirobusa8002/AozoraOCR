@@ -59,6 +59,7 @@ struct Reply: Decodable {
     let image_encode_ms, grammar_ms: Double?
     let image_encode_calls, grammar_calls, peak_rss_bytes: Int?
     var metal: MetalSample?
+    var iq3Rows2Calls: Int?
 
     static func http(_ data: Data, elapsed: Double) throws -> Reply {
         struct Completion: Decodable {
@@ -126,6 +127,7 @@ struct Measurement: Encodable {
     let imageEncodeMS, grammarMS: Double?
     let imageEncodeCalls, grammarCalls, peakRSSBytes: Int?
     let metal: MetalSample?
+    let iq3Rows2Calls: Int?
     let metric: RuntimePageMetric?
     let pageChecks: PageChecks?
     let illustrationDifferences: [IllustrationDifference]?
@@ -142,6 +144,7 @@ struct Measurement: Encodable {
         grammarCalls = reply.grammar_calls
         peakRSSBytes = reply.peak_rss_bytes
         metal = reply.metal
+        iq3Rows2Calls = reply.iq3Rows2Calls
         guard let result = try? JSONDecoder().decode(OCRResult.self, from: Data(reply.content.utf8)) else {
             metric = nil
             pageChecks = nil

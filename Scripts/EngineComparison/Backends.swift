@@ -35,7 +35,8 @@ struct Backends {
         }
     }
 
-    func direct(_ pages: [FrozenPage], profileMetal: Bool = false) throws -> ComparisonRun {
+    func direct(_ pages: [FrozenPage], profileMetal: Bool = false, iq3Rows2: Bool = false) throws -> ComparisonRun {
+        guard !profileMetal || !iq3Rows2 else { throw MetalSampleError.unexpectedOrIncomplete }
         struct Ready: Decodable { let revision: String }
         let urls = try configuration.resolve()
         let process = Process()
@@ -45,6 +46,7 @@ struct Backends {
                                                                      manifest: manifest, port: nil)
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
         if profileMetal { process.environment?["AOZORA_PROFILE_METAL"] = "1" }
+        if iq3Rows2 { process.environment?["AOZORA_IQ3_ROWS2"] = "1" }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -90,6 +92,9 @@ struct Backends {
             }
             reply.roundTripMS = elapsedMS(since: start)
             guard profileMetal ? reply.metal?.isComplete == true : reply.metal == nil else {
+                throw MetalSampleError.unexpectedOrIncomplete
+            }
+            guard iq3Rows2 ? (reply.iq3Rows2Calls ?? 0) > 0 : reply.iq3Rows2Calls == nil else {
                 throw MetalSampleError.unexpectedOrIncomplete
             }
             replies.append(reply)
