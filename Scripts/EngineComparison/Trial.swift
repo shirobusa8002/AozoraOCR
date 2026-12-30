@@ -9,10 +9,11 @@ enum Experiment: String {
     case profile = "--profile-metal"
     case rows2 = "--iq3-rows2"
     case controlled = "--compare-iq3"
+    case controlledXXS = "--compare-iq3-xxs"
 
     func order(round: Int) -> [Route] {
         let reverse = round.isMultiple(of: 2)
-        guard self == .controlled else {
+        guard self == .controlled || self == .controlledXXS else {
             return reverse ? [.direct, .http] : [.http, .direct]
         }
         // Balance positions every three rounds and all permutations every six.

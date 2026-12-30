@@ -24,7 +24,7 @@ struct Compare {
               let experiment = Experiment(rawValue: arguments.count == 6 ? arguments[5] : ""),
               arguments.count == 5 || experiment != .standard,
               let rounds = Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3]\n       compare-engine --inspect-corpus corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs]\n       compare-engine --inspect-corpus corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
@@ -56,10 +56,14 @@ struct Compare {
                     case .http:
                         runs[route] = try await engines.http(pages)
                     case .direct:
-                        runs[route] = try engines.direct(pages, profileMetal: experiment == .profile,
-                                                       iq3Rows2: experiment == .rows2)
+                        let mode: WorkerMode = switch experiment {
+                        case .profile: .profile
+                        case .rows2: .rows2
+                        case .standard, .controlled, .controlledXXS: .standard
+                        }
+                        runs[route] = try engines.direct(pages, mode: mode)
                     case .candidate:
-                        runs[route] = try engines.direct(pages, iq3Rows2: true)
+                        runs[route] = try engines.direct(pages, mode: experiment == .controlledXXS ? .rows2XXS : .rows2)
                     }
                 }
                 for (index, page) in pages.enumerated() {

@@ -6,6 +6,18 @@ struct ComparisonRun {
     let replies: [Reply]
 }
 
+enum WorkerMode {
+    case standard, profile, rows2, rows2XXS
+
+    func validate(_ reply: Reply) throws {
+        guard self == .profile ? reply.metal?.isComplete == true : reply.metal == nil,
+              self == .rows2 ? (reply.iq3Rows2Calls ?? 0) > 0 : reply.iq3Rows2Calls == nil,
+              self == .rows2XXS ? (reply.iq3XXSRows2Calls ?? 0) > 0 : reply.iq3XXSRows2Calls == nil else {
+            throw MetalSampleError.unexpectedOrIncomplete
+        }
+    }
+}
+
 struct Backends {
     let runtime, worker: URL
     let manifest: RuntimeManifest
@@ -35,8 +47,7 @@ struct Backends {
         }
     }
 
-    func direct(_ pages: [FrozenPage], profileMetal: Bool = false, iq3Rows2: Bool = false) throws -> ComparisonRun {
-        guard !profileMetal || !iq3Rows2 else { throw MetalSampleError.unexpectedOrIncomplete }
+    func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard) throws -> ComparisonRun {
         struct Ready: Decodable { let revision: String }
         let urls = try configuration.resolve()
         let process = Process()
@@ -45,8 +56,12 @@ struct Backends {
         process.arguments = try LocalInferenceEngine.launchArguments(model: urls.model, projector: urls.projector,
                                                                      manifest: manifest, port: nil)
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
-        if profileMetal { process.environment?["AOZORA_PROFILE_METAL"] = "1" }
-        if iq3Rows2 { process.environment?["AOZORA_IQ3_ROWS2"] = "1" }
+        switch mode {
+        case .standard: break
+        case .profile: process.environment?["AOZORA_PROFILE_METAL"] = "1"
+        case .rows2: process.environment?["AOZORA_IQ3_ROWS2"] = "1"
+        case .rows2XXS: process.environment?["AOZORA_IQ3_ROWS2"] = "xxs"
+        }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -91,12 +106,7 @@ struct Backends {
                 return try receive(Reply.self)
             }
             reply.roundTripMS = elapsedMS(since: start)
-            guard profileMetal ? reply.metal?.isComplete == true : reply.metal == nil else {
-                throw MetalSampleError.unexpectedOrIncomplete
-            }
-            guard iq3Rows2 ? (reply.iq3Rows2Calls ?? 0) > 0 : reply.iq3Rows2Calls == nil else {
-                throw MetalSampleError.unexpectedOrIncomplete
-            }
+            try mode.validate(reply)
             replies.append(reply)
         }
         try input.fileHandleForWriting.close()
