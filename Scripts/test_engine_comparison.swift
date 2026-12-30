@@ -277,6 +277,48 @@ import Foundation
     }
 
     // The test executable is also a mock worker. Exercise framing and failure cleanup.
+    static func checkGroupedWorker(_ page: FrozenPage, base: Backends) throws {
+        let inputs = Array(repeating: page, count: 6)
+        for count in 1...9 {
+            for schedule in BookSchedule.allCases {
+                let groups = schedule.mode.groups(count)
+                precondition(groups.flatMap { Array($0) } == Array(0..<count))
+                precondition(groups.allSatisfy { (1...2).contains($0.count) })
+            }
+        }
+        precondition(WorkerMode.firstThenPairs.groups(6).map(\.count) == [1,2,2,1])
+        precondition(WorkerMode.firstThenPairs.groups(5).map(\.count) == [1,2,2])
+        precondition(WorkerMode.pairs.groups(5).map(\.count) == [2,2,1])
+        precondition(Set((1...6).map { BookSchedule.order(round: $0) }).count == 6)
+        for mode in [WorkerMode.firstThenPairs, .pairs] {
+            for count in [1,5,6] {
+                let run = try base.direct(Array(inputs.prefix(count)), mode: mode)
+                precondition(run.deliveredMS.count == count && run.deliveredMS == run.deliveredMS.sorted())
+                precondition(run.replies.map(\.content) == (0..<count).map(String.init))
+                precondition(run.replies.compactMap(\.pairedDecodes).count == mode.groups(count).filter { $0.count == 2 }.count)
+            }
+        }
+        for failure in ["/truncated-group", "/wrong-index", "/cancel-group", "/zero-group"] {
+            let worker = Backends(runtime: base.runtime, worker: base.worker, manifest: base.manifest,
+                                  configuration: .init(modelPath: failure, projectorPath: "/unused"), settings: base.settings)
+            var completed = [Int]()
+            do {
+                _ = try worker.direct(inputs, mode: .firstThenPairs) { index, _ in
+                    completed.append(index)
+                    if failure == "/cancel-group" && index == 1 { throw CancellationError() }
+                }
+                preconditionFailure("A failed group must stop the run")
+            } catch is CancellationError {
+                precondition(failure == "/cancel-group")
+            } catch is MetalSampleError {
+                precondition(failure == "/zero-group")
+            } catch OCRClientError.invalidResponse {
+                precondition(failure == "/truncated-group" || failure == "/wrong-index")
+            }
+            precondition(completed == [0,1])
+        }
+    }
+
     static func mockWorker(mode: String) throws {
         if mode == "/malformed" {
             signal(SIGTERM, SIG_IGN)
@@ -286,6 +328,26 @@ import Foundation
             return
         }
         let revision = mode == "/wrong" ? "wrong" : RuntimeManifest.bundledCommit
+        if ProcessInfo.processInfo.environment["AOZORA_PAGE_PAIR"] == "groups" {
+            print("{\"revision\":\"\(revision)\",\"groupProtocol\":1}")
+            fflush(stdout)
+            var index = 0
+            while let header = readLine(), let count = Int(header) {
+                precondition(count == 1 || count == 2)
+                for _ in 0..<count { precondition(readLine() != nil) }
+                for i in 0..<count {
+                    if index == 2 && mode == "/truncated-group" { return }
+                    if index == 2 && mode == "/cancel-group" { sleep(30); return }
+                    var row: [String: Any] = ["pageIndex": index == 2 && mode == "/wrong-index" ? 1 : index,
+                        "content": String(index), "finish_reason": "stop", "elapsed_ms": 1,
+                        "timings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(timings))]
+                    if i == 1 { row["pairedDecodes"] = mode == "/zero-group" ? 0 : 1 }
+                    try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: row) + Data([10]))
+                    index += 1
+                }
+            }
+            return
+        }
         print("{\"revision\":\"\(revision)\"}")
         fflush(stdout)
         var first: String?
@@ -355,6 +417,7 @@ import Foundation
             let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
                                   manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
                                   settings: settings)
+            if mode == "/normal" { try checkGroupedWorker(page, base: worker) }
             let start = ContinuousClock.now
             if mode.hasPrefix("/pair") {
                 do {
