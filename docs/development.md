@@ -123,7 +123,48 @@ echo "$?"
 
 `illustrationDifferences` は配列がない場合に `missingArray`、件数が異なる場合に `count` を返します。件数が同じ場合は配列順に比較し、異なる項目だけを `bounds`（範囲）、`beforeBlock`（掲載位置）、`description`（説明文）で示します。OCR結果を解析できなければこの項目は出力されません。
 
+`pageChecks` は番号の一致（`matched`）、欠落（`missing`）、番号のない原稿での検出（`unexpected`）、誤読（`wrong`）を区別します。ページ種別と柱の一致、判読不明箇所の有無も記録します。値そのものは含めません。番号の欠落を許す原稿でも、取得率は別に確認します。
+
 `elapsedMS` は1ページの往復時間です。`timings` の入力評価・生成、専用プロセスの `handlerMS`、画像エンコードと文法処理の時間は内訳なので加算しません。`prepareMS` は原稿ごとに1回、`httpLoadMS` と `directLoadMS` は周ごとに各1回だけ数えます。`peakRSSBytes` は専用プロセスの起動からその時点までの最大値です。アプリでの校正・保存・書き出しは上記の実モデル検証で別途確認します。
+
+### 3周の比較と集計
+
+上で作成した2ページを1回の起動で3周処理します。以下では実行結果を別ファイルに保存します。比較CLIが終了コード1や3を返した場合も、最後まで出力された結果は集計できます。
+
+```sh
+.build/ocr-engine/compare-engine ".build/ocr-engine/$(uname -m)/aozora-engine" \
+  .build/inference/runtime .build/ocr-engine/corpus 3 > .build/ocr-engine/rounds.jsonl
+python3 Scripts/summarize_engine.py .build/ocr-engine/rounds.jsonl --rounds 3 --pages 2
+```
+
+[集計スクリプト](../Scripts/summarize_engine.py) には予定した周回数と1周のページ数を指定します。記録の欠落、順序や同一ページの送信本文の変更、通常測定とMetal診断の混在があれば終了コード2を返します。比較CLIと同じ終了コードで一致と精度を判定し、次の統計を出力します。
+
+- `matchingOutputs` は経路間の一致件数、`changedBaselines` は初回HTTPから変化したHTTPの件数です。`acceptedByPage` はページ順の合格回数です。
+- `roundMS` は周ごとの往復合計、`includingLoadMS` はそこに各経路の起動を1回加えた時間です。画像準備や保存は含みません。
+- `roundStats`、`includingLoadStats`、`pageStats` はそれぞれ周合計、起動込み、ページ別の最小値・中央値・95パーセンタイル・最大値です。95パーセンタイルは昇順の件数×0.95を切り上げた順位を使うため、3周では最大値と同じです。
+
+### 生成中のMetal演算を調べる
+
+Apple Siliconで以下を実行します。専用プロセスのみに `--profile-metal` の診断を適用し、同梱縦書き原稿1ページの出力を現行HTTPと照合します。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime AozoraOCR/Resources/RuntimeFixtures 1 --profile-metal \
+  > .build/ocr-engine/metal.jsonl
+python3 Scripts/summarize_engine.py .build/ocr-engine/metal.jsonl --rounds 1 --pages 1
+```
+
+専用プロセスは各ページで8トークン生成済みの時点の次の1トークン分を計測します。[計測処理](../Engine/metal-sample.inc) は、ggmlの演算を融合された単位ごとに別々のMetalコマンドバッファに入れ、完了後のGPU終了時刻と開始時刻の差を集計します。入力評価や画像処理は対象外です。生成が短すぎる場合や、計測対応前のプロセスからデータが届かない場合、有効な時刻を取得できない場合は終了コード2で停止します。
+
+`samples` は原稿の処理順です。`byOpAndTypeMS` は先頭の演算と第1入力のデータ型ごとの累計時間です。`groups` はさらに両入力の形状（ggmlの `ne[0...3]`）、融合されたノード数ごとにまとめ、累計時間の長い順に表示します。`calls` はそのグループの実行回数です。コマンドバッファの分割と同期待ちにより実行の重なり方が変わります。**この診断は最適化候補を絞るために使い、通常の速度比較には含めません。** 集計結果にもページ時間の統計は出しません。
+
+モデルを使わないテストは以下の3つです。Swiftの試験には先に `Scripts/build_inference.sh` で作成したマニフェストを使用します。
+
+```sh
+c++ -std=c++17 Scripts/test_metal_profile.cpp -o .build/test-metal-profile && .build/test-metal-profile
+Scripts/build_engine_comparison.sh --test
+python3 -B Scripts/test_summarize_engine.py
+```
 
 ## 挿絵OCRの実モデル試験
 
