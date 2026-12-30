@@ -6,6 +6,7 @@ import math
 import re
 import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -52,6 +53,9 @@ def add_controlled_stats(summary, rows, runs):
         times = [sum(positive(r[name]["timings"]["predicted_ms"]) for r in run) for run in runs]
         summary[name]["generationMS"] = times
         summary[name]["peakRSSBytes"] = max(positive(row[name]["peakRSSBytes"]) for row in rows)
+    for name in ("http", "direct", "candidate"):
+        summary[name]["qualityByPage"] = [
+            page_quality([run[page][name] for run in runs]) for page in range(len(runs[0]))]
     summary["matchedWorkloads"] = sum(
         workload(row["direct"]["timings"]) == workload(row["candidate"]["timings"]) for row in rows)
     if summary["equivalent"] and summary["matchedWorkloads"] == len(rows):
@@ -59,6 +63,45 @@ def add_controlled_stats(summary, rows, runs):
             key: paired_stats(summary["direct"][key], summary["candidate"][key])
             for key in ("generationMS", "roundMS", "includingLoadMS")
         }
+
+
+def page_quality(measurements):
+    # Reference checks are independent of both HTTP parity and the corpus's
+    # error tolerance. For example, a missing number can still pass.
+    counts = Counter()
+    numbers, illustrations = Counter(), Counter()
+    errors, missed_ruby = [], []
+    for item in measurements:
+        if "metric" not in item:
+            require(not item["accepted"] and "pageChecks" not in item)
+            counts["unparseable"] += 1
+            errors.append(None)
+            missed_ruby.append(None)
+            continue
+        metric, checks = item["metric"], item["pageChecks"]
+        number = checks["pageNumber"]
+        require(number in ("matched", "missing", "unexpected", "wrong"))
+        require(metric["pageNumberMatches"] is (number == "matched"))
+        numbers[number] += 1
+        for key in ("characterErrors", "rubyExpected", "rubyMatched"):
+            require(type(metric[key]) is int and metric[key] >= 0)
+        require(metric["rubyExpected"] >= metric["rubyMatched"])
+        errors.append(metric["characterErrors"])
+        missed_ruby.append(metric["rubyExpected"] - metric["rubyMatched"])
+        for key, value, expected in (("blockTypes", metric["blockTypesMatch"], True),
+                                     ("pageType", checks["pageTypeMatches"], True),
+                                     ("runningHeaders", checks["runningHeadersMatch"], True),
+                                     ("uncertainTexts", checks["hasUncertainTexts"], False),
+                                     ("continuity", item["continuityMatches"], True)):
+            require(type(value) is bool)
+            if value != expected:
+                counts[key] += 1
+        fields = item["illustrationDifferences"]
+        require(isinstance(fields, list) and item["illustrationsMatch"] is (not fields))
+        require(set(fields) <= {"missingArray", "count", "bounds", "beforeBlock", "description"})
+        illustrations.update(sorted(set(fields)))
+    return dict(characterErrors=errors, missedRuby=missed_ruby, pageNumber=dict(numbers),
+                failedChecks=dict(counts), illustrationDifferences=dict(illustrations))
 
 
 def summarize(rows, rounds, pages):

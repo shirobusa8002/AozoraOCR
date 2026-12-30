@@ -68,6 +68,34 @@ class SummaryTests(unittest.TestCase):
                        candidate=dict(elapsedMS=0.9 * row["page"], iq3Rows2Calls=100, accepted=True,
                                       timings=dict(timings, predicted_ms=0.6), peakRSSBytes=11),
                        candidateMatchesDirect=True, candidateMatchesHTTP=True)
+            for name in ("http", "direct", "candidate"):
+                row[name].update(metric=dict(pageNumberMatches=True, characterErrors=0, rubyExpected=1,
+                                             rubyMatched=1, blockTypesMatch=True),
+                                 pageChecks=dict(pageNumber="matched", pageTypeMatches=True,
+                                                 runningHeadersMatch=True, hasUncertainTexts=False),
+                                 continuityMatches=True, illustrationsMatch=True, illustrationDifferences=[])
+
+    def test_quality_by_page_keeps_tolerated_and_shared_errors(self):
+        self.controlled()
+        for name in ("http", "direct", "candidate"):
+            item = self.rows[0][name]
+            item["pageChecks"]["pageNumber"] = "missing"
+            item["metric"].update(pageNumberMatches=False, characterErrors=2)
+            self.rows[1][name].update(illustrationsMatch=False, illustrationDifferences=["bounds"], accepted=False)
+            item = self.rows[2][name]
+            item["pageChecks"]["runningHeadersMatch"] = False
+            item.update(continuityMatches=False, accepted=False)
+            item = self.rows[4][name]
+            item["accepted"] = False
+            del item["pageChecks"], item["metric"]
+        summary = summarize(self.rows, 3, 2)
+        self.assertTrue(summary["equivalent"])
+        self.assertFalse(summary["accurate"])
+        first, second = summary["candidate"]["qualityByPage"]
+        self.assertEqual(first["characterErrors"], [2, 0, None])
+        self.assertEqual(first["pageNumber"], {"missing": 1, "matched": 1})
+        self.assertEqual(first["failedChecks"], {"continuity": 1, "runningHeaders": 1, "unparseable": 1})
+        self.assertEqual(second["illustrationDifferences"], {"bounds": 1})
 
     def test_pair_within_round_and_exclude_incomparable_work(self):
         self.controlled()
