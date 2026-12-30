@@ -9,4 +9,4 @@ if [[ "$(uname -m)" != arm64 || ! -f "$shader" ]]; then
 fi
 xcrun clang++ -O2 -std=c++17 -fobjc-arc -Wall -Wextra -I"$build/_deps/llama-src/ggml/src" \
     Engine/benchmark-iq3.mm -framework Metal -framework Foundation -o "$build/benchmark-iq3"
-exec "$build/benchmark-iq3" "$shader"
+exec "$build/benchmark-iq3" "$shader" "$@"

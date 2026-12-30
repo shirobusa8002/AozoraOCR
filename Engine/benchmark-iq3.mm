@@ -1,4 +1,4 @@
-// Isolated IQ3_S experiment. Compile b13743's generated shader in memory.
+// Isolated IQ3 experiments. Compile b13743's generated shader in memory.
 // The worker, GGUF, and on-disk shader source are never modified.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -11,6 +11,7 @@
 #include <cstring>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #define GGML_COMMON_DECL_CPP
@@ -18,15 +19,29 @@
 #include "ggml-metal/ggml-metal-impl.h"
 
 static_assert(N_R0_IQ3_S == 4 && N_SG_IQ3_S == 2 && QK_K == 256, "Recheck b13743 launch layout");
+static_assert(N_R0_IQ3_XXS == 4 && N_SG_IQ3_XXS == 2, "Recheck b13743 IQ3_XXS launch layout");
 
+template<typename Block>
+struct Layout {
+    static_assert(std::is_same_v<Block, block_iq3_s> || std::is_same_v<Block, block_iq3_xxs>);
+    static constexpr bool xxs = std::is_same_v<Block, block_iq3_xxs>;
+    static constexpr int nsg = xxs ? N_SG_IQ3_XXS : N_SG_IQ3_S;
+    // XXS stages 256 lookup values plus the 128-byte sign table.
+    static constexpr int scratch = xxs ? 256 * sizeof(uint32_t) + 128 : 512 * sizeof(uint32_t);
+};
+
+template<typename Block>
 static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source, int rows) {
-    NSString * marker = @"#define N_R0_IQ3_S 4\n";
+    constexpr bool xxs = Layout<Block>::xxs;
+    NSString * key = xxs ? @"N_R0_IQ3_XXS" : @"N_R0_IQ3_S";
+    NSString * marker = [NSString stringWithFormat:@"#define %@ 4\n", key];
     if ([source componentsSeparatedByString:marker].count != 2) {
-        throw std::runtime_error("Unexpected IQ3_S shader version");
+        throw std::runtime_error("Unexpected IQ3 shader version");
     }
-    NSString * variant = rows == 2 ? aozora_with_iq3_rows2(source) :
+    const bool separateEntry = !xxs && rows == 2;
+    NSString * variant = separateEntry ? aozora_with_iq3_rows2(source) :
         [source stringByReplacingOccurrencesOfString:marker
-            withString:[NSString stringWithFormat:@"#define N_R0_IQ3_S %d\n", rows]];
+            withString:[NSString stringWithFormat:@"#define %@ %d\n", key, rows]];
     MTLCompileOptions * options = [MTLCompileOptions new];
     options.preprocessorMacros = @{@"GGML_METAL_EMBED_LIBRARY": @"1"};
     NSError * error = nil;
@@ -34,14 +49,15 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     if (!library) { throw std::runtime_error(error.localizedDescription.UTF8String); }
 
     MTLFunctionConstantValues * values = [MTLFunctionConstantValues new];
-    int16_t nsg = N_SG_IQ3_S, one = 1;
+    int16_t nsg = Layout<Block>::nsg, one = 1;
     bool split = false;
     [values setConstantValue:&nsg type:MTLDataTypeShort atIndex:FC_MUL_MV];
     for (int offset : {2, 3, 4}) {
         [values setConstantValue:&one type:MTLDataTypeShort atIndex:FC_MUL_MV + offset];
     }
     [values setConstantValue:&split type:MTLDataTypeBool atIndex:FC_MUL_MV + 5];
-    NSString * entry = rows == 2 ? @"kernel_mul_mv_iq3_s_f32_rows2" : @"kernel_mul_mv_iq3_s_f32";
+    NSString * entry = xxs ? @"kernel_mul_mv_iq3_xxs_f32" : @"kernel_mul_mv_iq3_s_f32";
+    if (separateEntry) { entry = @"kernel_mul_mv_iq3_s_f32_rows2"; }
     id<MTLFunction> fn = [library newFunctionWithName:entry constantValues:values error:&error];
     if (!fn) { throw std::runtime_error(error.localizedDescription.UTF8String); }
     id<MTLComputePipelineState> state = [dev newComputePipelineStateWithFunction:fn error:&error];
@@ -51,6 +67,7 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
     return state;
 }
 
+template<typename Block>
 struct Problem {
     int k, m;
     id<MTLBuffer> matrix, input, output;
@@ -58,25 +75,25 @@ struct Problem {
     Problem(id<MTLDevice> dev, int k, int m) : k(k), m(m) {
         if (k % QK_K || k < 1024 || m % 16) { throw std::runtime_error("Unsupported shape"); }
         const size_t blocks = size_t(k / QK_K) * m;
-        matrix = [dev newBufferWithLength:blocks * sizeof(block_iq3_s) options:MTLResourceStorageModeShared];
+        matrix = [dev newBufferWithLength:blocks * sizeof(Block) options:MTLResourceStorageModeShared];
         input = [dev newBufferWithLength:k * sizeof(float) options:MTLResourceStorageModeShared];
         output = [dev newBufferWithLength:m * sizeof(float) options:MTLResourceStorageModeShared];
         if (!matrix || !input || !output) { throw std::runtime_error("Buffer allocation failed"); }
 
         std::mt19937 rng(13743);
         // All table indices and sign bits are legal. Choose finite binary16 scales.
-        auto * data = static_cast<block_iq3_s *>(matrix.contents);
+        auto * data = static_cast<Block *>(matrix.contents);
         for (size_t i = 0; i < blocks; ++i) {
             auto * bytes = reinterpret_cast<unsigned char *>(&data[i]);
-            for (size_t j = 2; j < sizeof(block_iq3_s); ++j) { bytes[j] = rng() & 255; }
+            for (size_t j = sizeof(data[i].d); j < sizeof(Block); ++j) { bytes[j] = rng() & 255; }
             data[i].d = 0x1800 + (rng() % 0x1000);
         }
     }
 
     double measure(id<MTLCommandQueue> queue, id<MTLComputePipelineState> state, int rows) {
-        const uint64_t stride = k / QK_K * sizeof(block_iq3_s);
+        const uint64_t stride = k / QK_K * sizeof(Block);
         ggml_metal_kargs_mul_mv args = {
-            k, m, 1, sizeof(block_iq3_s), stride, matrix.length, matrix.length,
+            k, m, 1, sizeof(Block), stride, matrix.length, matrix.length,
             k, 1, 1, sizeof(float), input.length, input.length, input.length, m, 1, rows, 1, 1
         };
         // Poison output before each dispatch to catch unwritten rows.
@@ -89,9 +106,9 @@ struct Problem {
         [enc setBuffer:matrix offset:0 atIndex:1];
         [enc setBuffer:input offset:0 atIndex:2];
         [enc setBuffer:output offset:0 atIndex:3];
-        [enc setThreadgroupMemoryLength:512 * sizeof(uint32_t) atIndex:0];
-        [enc dispatchThreadgroups:MTLSizeMake(m / (rows * N_SG_IQ3_S), 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(32, N_SG_IQ3_S, 1)];
+        [enc setThreadgroupMemoryLength:Layout<Block>::scratch atIndex:0];
+        [enc dispatchThreadgroups:MTLSizeMake(m / (rows * Layout<Block>::nsg), 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, Layout<Block>::nsg, 1)];
         [enc endEncoding];
         [buffer commit];
         [buffer waitUntilCompleted];
@@ -104,7 +121,8 @@ struct Problem {
 static constexpr int variants[] = {4, 2, 8};
 using Pipelines = std::array<id<MTLComputePipelineState>, 3>;
 
-static bool benchmark(Problem problem, id<MTLCommandQueue> queue, const Pipelines & states) {
+template<typename Block>
+static bool benchmark(Problem<Block> problem, id<MTLCommandQueue> queue, const Pipelines & states) {
     std::array<std::vector<double>, 3> samples;
     std::array<int, 3> mismatches{};
     std::mt19937 rng(6656);
@@ -141,19 +159,28 @@ static bool benchmark(Problem problem, id<MTLCommandQueue> queue, const Pipeline
     return mismatches == std::array<int, 3>{};
 }
 
+template<typename Block>
+static bool run(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source) {
+    Pipelines states;
+    for (int i = 0; i < 3; ++i) { states[i] = pipeline<Block>(dev, source, variants[i]); }
+    std::puts("columns,rows,rows_per_simdgroup,samples,median_gpu_us,mismatched_dispatches");
+    bool ok = benchmark(Problem<Block>(dev, 6656, 19968), queue, states);
+    if constexpr (!Layout<Block>::xxs) {
+        ok &= benchmark(Problem<Block>(dev, 19968, 6656), queue, states);
+    }
+    return ok;
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
-            if (argc != 2) { throw std::runtime_error("Expected generated mul_mv.metal path"); }
+            const bool xxs = argc == 3 && std::strcmp(argv[2], "--iq3-xxs") == 0;
+            if (argc != 2 && !xxs) { throw std::runtime_error("Expected generated shader path [--iq3-xxs]"); }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
-            Pipelines states;
-            for (int i = 0; i < 3; ++i) { states[i] = pipeline(dev, source, variants[i]); }
-            std::puts("columns,rows,rows_per_simdgroup,samples,median_gpu_us,mismatched_dispatches");
-            bool ok = benchmark(Problem(dev, 6656, 19968), queue, states);
-            ok &= benchmark(Problem(dev, 19968, 6656), queue, states);
+            const bool ok = xxs ? run<block_iq3_xxs>(dev, queue, source) : run<block_iq3_s>(dev, queue, source);
             return ok ? 0 : 1;
         } catch (const std::exception & error) {
             std::fprintf(stderr, "%s\n", error.what());
