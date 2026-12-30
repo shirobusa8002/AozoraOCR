@@ -127,6 +127,13 @@ import Foundation
     }
 
     static func checkTrials(_ page: FrozenPage) throws {
+        let variants = try [
+            #"{"schema":{"a":1,"b":2},"messages":["x","y"]}"#,
+            #"{"messages":["x","y"], "schema":{"b":2,"a":1}}"#,
+            #"{"messages":["y","x"], "schema":{"b":2,"a":1}}"#,
+            #"{"messages":["x","y"], "schema":{"b":3,"a":1}}"#
+        ].map { try FrozenPage.sortedJSONDigest(Data($0.utf8)) }
+        precondition(variants[0] == variants[1] && Set(variants).count == 3)
         let order = (1...6).map { Experiment.controlled.order(round: $0) }
         precondition(Set(order).count == 6)
         for start in [0, 3] {
@@ -163,6 +170,7 @@ import Foundation
                                   runs: runs, firstBaseline: [first])
         }
         let correct = try trial(reference, first: reference)
+        precondition(correct.bodySHA256 == page.digest && correct.sortedBodySHA256 == page.sortedDigest)
         precondition(correct.equivalent && correct.accurate && correct.directFirst == nil)
         precondition(correct.executionOrder == [.candidate, .http, .direct])
         precondition(correct.candidateLoadMS == 16 && correct.candidate?.iq3Rows2Calls == 100)

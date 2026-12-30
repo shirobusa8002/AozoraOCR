@@ -33,6 +33,7 @@ struct Comparison: Encodable {
     let page: Int
     let fixture: String
     let bodySHA256: String
+    let sortedBodySHA256: String
     let prepareMS: Double
     let httpLoadMS, directLoadMS: Double
     let candidateLoadMS: Double?
@@ -63,6 +64,7 @@ struct Comparison: Encodable {
         page = index + 1
         fixture = frozen.fixture.id
         bodySHA256 = frozen.digest
+        sortedBodySHA256 = frozen.sortedDigest
         prepareMS = frozen.prepareMS
         httpLoadMS = server.loadMS
         directLoadMS = worker.loadMS

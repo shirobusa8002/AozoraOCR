@@ -5,7 +5,18 @@ struct FrozenPage {
     let fixture: RuntimeRegressionCorpus.Fixture
     let body: Data
     let digest: String
+    let sortedDigest: String
     let prepareMS: Double
+
+    // Diagnostic only. Schema key order can affect generation, so never send
+    // this re-encoding to a worker or use it as proof of byte equality.
+    static func sortedJSONDigest(_ data: Data) throws -> String {
+        try autoreleasepool {
+            let object = try JSONSerialization.jsonObject(with: data)
+            let sorted = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+            return SHA256.hash(data: sorted).map { String(format: "%02x", $0) }.joined()
+        }
+    }
 
     init(fixture: RuntimeRegressionCorpus.Fixture, directory: URL, settings: OCRSettings) throws {
         self.fixture = fixture
@@ -15,6 +26,7 @@ struct FrozenPage {
         prepareMS = elapsedMS(since: start)
         guard !body.contains(10) else { throw OCRClientError.invalidResponse }
         digest = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+        sortedDigest = try Self.sortedJSONDigest(body)
     }
 }
 
