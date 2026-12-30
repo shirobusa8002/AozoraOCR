@@ -27,6 +27,31 @@ import Foundation
         precondition(generator.terminationStatus == 0)
         let corpus = try RuntimeRegressionCorpus.load(directory: directory)
         precondition(corpus.fixtures.map(\.id) == SyntheticAudit.fixtureIDs)
+        let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: OCRSettings()) }
+        let replies = try corpus.fixtures.map { fixture in
+            var result = fixture.expected
+            if result.illustrations == nil { result.illustrations = [] }
+            return try reply(String(decoding: JSONEncoder().encode(result), as: UTF8.self))
+        }
+        let reports = try SyntheticAudit.run(pages: pages, directory: directory, replies: replies)
+        precondition(reports.count == 6 && reports.allSatisfy { $0.measurement.accepted })
+        precondition(reports[2].text.matchedMarks == 1 && reports[2].text.bodyLength == 16)
+        precondition(reports[3].boundaryBefore?.observed.txtJoined == true)
+        precondition(reports[3].boundaryBefore?.observed.markdownJoined == true)
+        precondition(reports[5].ink?.lostInterior == 0)
+        let report = String(decoding: try JSONEncoder().encode(reports), as: UTF8.self)
+        precondition(!report.contains("時計") && !report.contains("data:image") && !report.contains("private"))
+
+        let pair = corpus.fixtures[2...3].enumerated().map { i, fixture in
+            var page = OCRPage(sourceURL: directory.appendingPathComponent(fixture.image), order: i)
+            page.result = fixture.expected
+            return page
+        }
+        let files = try TextExporter.files(project: BookProject(pages: pair), name: "joined")
+        for key in ["joined.txt", "joined.md"] {
+            let output = String(decoding: files[key]!, as: UTF8.self)
+            precondition(output.contains("の針が") && output.split(separator: "\n").count == 1)
+        }
         let fixture = corpus.fixtures[5]
         let frame = fixture.expected.illustrations![0].rect
         func check(_ rect: CGRect) throws -> InkAudit {
