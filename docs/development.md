@@ -121,6 +121,8 @@ echo "$?"
 
 `sameOutput` は最終メッセージのUTF-8バイト列と終了理由の一致、2周目以降の `baselineStable` は初回HTTPとの一致です。`accepted` は `stop` で終了し、OCR結果を解析でき、既存の回帰基準を満たし、挿絵の配列（範囲・掲載位置・説明文を含む）が正解と完全に一致した場合に真になります。本文には原稿ごとの許容誤り数があります。
 
+`illustrationDifferences` は配列がない場合に `missingArray`、件数が異なる場合に `count` を返します。件数が同じ場合は配列順に比較し、異なる項目だけを `bounds`（範囲）、`beforeBlock`（掲載位置）、`description`（説明文）で示します。OCR結果を解析できなければこの項目は出力されません。
+
 `elapsedMS` は1ページの往復時間です。`timings` の入力評価・生成、専用プロセスの `handlerMS`、画像エンコードと文法処理の時間は内訳なので加算しません。`prepareMS` は原稿ごとに1回、`httpLoadMS` と `directLoadMS` は周ごとに各1回だけ数えます。`peakRSSBytes` は専用プロセスの起動からその時点までの最大値です。アプリでの校正・保存・書き出しは上記の実モデル検証で別途確認します。
 
 ## 挿絵OCRの実モデル試験
