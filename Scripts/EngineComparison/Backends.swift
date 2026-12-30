@@ -7,10 +7,11 @@ struct ComparisonRun {
 }
 
 enum WorkerMode {
-    case standard, profile, rows2, rows2XXS
+    case standard, profile, rows2, rows2XXS, pair
 
     func validate(_ reply: Reply) throws {
-        guard self == .profile ? reply.metal?.isComplete == true : reply.metal == nil,
+        guard self == .pair || reply.pairedDecodes == nil,
+              self == .profile ? reply.metal?.isComplete == true : reply.metal == nil,
               self == .rows2 ? (reply.iq3Rows2Calls ?? 0) > 0 : reply.iq3Rows2Calls == nil,
               self == .rows2XXS ? (reply.iq3XXSRows2Calls ?? 0) > 0 : reply.iq3XXSRows2Calls == nil else {
             throw MetalSampleError.unexpectedOrIncomplete
@@ -48,6 +49,7 @@ struct Backends {
     }
 
     func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard) throws -> ComparisonRun {
+        guard mode != .pair || pages.count == 2 else { throw OCRClientError.invalidResponse }
         struct Ready: Decodable { let revision: String }
         let urls = try configuration.resolve()
         let process = Process()
@@ -61,6 +63,7 @@ struct Backends {
         case .profile: process.environment?["AOZORA_PROFILE_METAL"] = "1"
         case .rows2: process.environment?["AOZORA_IQ3_ROWS2"] = "1"
         case .rows2XXS: process.environment?["AOZORA_IQ3_ROWS2"] = "xxs"
+        case .pair: process.environment?["AOZORA_PAGE_PAIR"] = "1"
         }
         process.standardInput = input
         process.standardOutput = output
@@ -83,31 +86,47 @@ struct Backends {
                 withDeadline { process.waitUntilExit() }
             }
         }
+        var pending = Data()
         func receive<T: Decodable>(_ type: T.Type) throws -> T {
-            var data = Data()
-            while data.last != 10 {
+            while true {
+                if let end = pending.firstIndex(of: 10) {
+                    let line = pending[..<end]
+                    guard line.count <= 8 * 1024 * 1024 else { throw OCRClientError.invalidResponse }
+                    pending.removeSubrange(...end)
+                    return try JSONDecoder().decode(type, from: line)
+                }
                 let chunk = output.fileHandleForReading.availableData
-                guard !chunk.isEmpty, data.count + chunk.count <= 8 * 1024 * 1024 else {
+                guard !chunk.isEmpty, pending.count <= 8 * 1024 * 1024 else {
                     throw OCRClientError.invalidResponse
                 }
-                data.append(chunk)
+                pending.append(chunk)
             }
-            return try JSONDecoder().decode(type, from: data)
         }
         let ready = try withDeadline { try receive(Ready.self) }
         guard ready.revision == manifest.commit else { throw OCRClientError.invalidResponse }
         let loadMS = elapsedMS(since: start)
         var replies = [Reply]()
-        for page in pages {
-            let start = ContinuousClock.now
+        let pairStart = ContinuousClock.now
+        for (index, page) in pages.enumerated() {
+            let start = mode == .pair ? pairStart : ContinuousClock.now
             var reply = try withDeadline {
-                try input.fileHandleForWriting.write(contentsOf: page.body)
-                try input.fileHandleForWriting.write(contentsOf: Data([10]))
+                if mode != .pair || index == 0 {
+                    for request in mode == .pair ? pages : [page] {
+                        try input.fileHandleForWriting.write(contentsOf: request.body)
+                        try input.fileHandleForWriting.write(contentsOf: Data([10]))
+                    }
+                }
                 return try receive(Reply.self)
             }
             reply.roundTripMS = elapsedMS(since: start)
             try mode.validate(reply)
             replies.append(reply)
+        }
+        guard pending.isEmpty else { throw OCRClientError.invalidResponse }
+        if mode == .pair {
+            guard replies[0].pairedDecodes == nil, (replies[1].pairedDecodes ?? 0) > 0 else {
+                throw MetalSampleError.unexpectedOrIncomplete
+            }
         }
         try input.fileHandleForWriting.close()
         withDeadline { process.waitUntilExit() }

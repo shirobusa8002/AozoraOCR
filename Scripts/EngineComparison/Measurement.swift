@@ -73,6 +73,7 @@ struct Reply: Decodable {
     var metal: MetalSample?
     var iq3Rows2Calls: Int?
     var iq3XXSRows2Calls: Int?
+    var pairedDecodes: Int?
 
     static func http(_ data: Data, elapsed: Double) throws -> Reply {
         struct Completion: Decodable {
