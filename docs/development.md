@@ -290,6 +290,30 @@ python3 -B Scripts/summarize_engine.py .build/ocr-engine/book.jsonl --rounds 3 -
 - `groupSizes` はグループの枚数、`pairedDecodes` は2枚のグループごとの同時生成回数です。比較では正の回数を必須とし、実行中に片方だけが終了しても、もう一方の結果が届くまで待ちます。パイプ切断や順序違反の場合は当該方式の未完の行を出力しません。
 - 集計は全方式の全出力が基準と一致した場合に、各方式の逐次に対する同一周内の短縮率を出します。不一致時も `matchesByPage`、`qualityByPage` と時間の実測値を確認できます。欠落したログを少ない周回数に読み替えて採否を決めないでください。
 
+### 2トークン生成のMetal診断
+
+Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成2ページの準備を済ませてから実行します。試行回数の引数は付けません。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus --profile-pair \
+  > .build/ocr-engine/pair-metal.jsonl
+python3 -B Scripts/summarize_engine.py .build/ocr-engine/pair-metal.jsonl --rounds 1 --pages 2
+```
+
+同じ送信本文で診断あり、なしの順に2ページずつ同時処理し、各ページの最終JSONのバイト列と終了理由を照合します。出力が異なると終了コード1、計測不足や不正な記録は2、出力が一致しても正解との厳密な照合に不合格なら3です。3でも集計できます。
+
+- `both` は別々のスロットで各1トークンを生成したステップ、`tail` はその後に片方だけが生成し、もう一方が空いたステップです。画像とプロンプトの評価は除き、各区間の9、25、41回目を抽出します。両区間とも最低9回必要です。
+- `groups` の `calls` と `gpuMS` は抽出した全ステップの累計です。1ステップ平均は `sampledSteps` の要素数で割ります。`functions` は実際に呼ばれたMetal関数の順序です。複数関数を含む演算でもGPU時間は一度だけ加算します。`dispatches` は関数の呼び出し総数です。
+- `matrixBytesPerStep` は行列積の左入力サイズを実行回数で重み付けした1ステップ分の合計です。実際のメモリ転送量は測っていません。演算ごとに同期するため、通常処理の速度比較には使えません。
+
+保存済みの[測定記録](metal-pair-20261230.json)を再集計するには次を実行します。今回の記録では終了コード3になります。
+
+```sh
+python3 -m json.tool --compact docs/metal-pair-20261230.json | \
+  python3 -B Scripts/summarize_engine.py /dev/stdin --rounds 1 --pages 2
+```
+
 ## 挿絵OCRの実モデル試験
 
 オリジナルの図形と縦書き本文を使う合成原稿は、`swift Scripts/generate_illustration_fixture.swift /tmp/aozora-illustrations`で生成します。上記のOCR検証CLIをビルドし、`mixed.png`と`illustration.png`をそれぞれ入力してください。`--output`を指定すると、登録した挿絵を含むプロジェクトの保存・再読込を検査し、TXT・Markdown・PNGを出力します。
