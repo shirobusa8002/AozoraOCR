@@ -97,6 +97,11 @@ import Foundation
                 row["metal"] = ["afterTokens": 8, "invalidTimestamps": mode == "/invalid" ? 1 : 0,
                                 "groups": mode == "/empty" ? [] : [group]]
             }
+            if getenv("AOZORA_IQ3_ROWS2") != nil && mode != "/legacy" {
+                row["iq3Rows2Calls"] = mode == "/inactive" ? 0 : 100
+            } else if mode == "/stray" {
+                row["iq3Rows2Calls"] = 100
+            }
             try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: row) + Data([10]))
         }
     }
@@ -116,15 +121,19 @@ import Foundation
         settings.timeout = 2
         let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
         let profiled = ["/profile", "/missing", "/invalid", "/empty"]
-        for mode in ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected"] + profiled {
+        let candidate = ["/rows2", "/legacy", "/inactive"]
+        let ordinary = ["/normal", "/wrong", "/eof", "/timeout", "/malformed", "/unexpected", "/stray"]
+        for mode in ordinary + profiled + candidate {
             let worker = Backends(runtime: runtime, worker: URL(fileURLWithPath: CommandLine.arguments[0]),
                                   manifest: manifest, configuration: .init(modelPath: mode, projectorPath: "/unused"),
                                   settings: settings)
             let start = ContinuousClock.now
             do {
-                let run = try worker.direct([page, page], profileMetal: profiled.contains(mode))
-                precondition(["/normal", "/profile"].contains(mode) && run.replies.count == 2)
+                let run = try worker.direct([page, page], profileMetal: profiled.contains(mode),
+                                            iq3Rows2: candidate.contains(mode))
+                precondition(["/normal", "/profile", "/rows2"].contains(mode) && run.replies.count == 2)
                 let report = Measurement(run.replies[0], fixture: fixture)
+                precondition(report.iq3Rows2Calls == (mode == "/rows2" ? 100 : nil))
                 precondition((report.metal != nil) == (mode == "/profile"))
                 if let sample = report.metal {
                     precondition(sample.groups[0].calls == 3 && sample.groups[0].gpuMS == 1.5)
@@ -132,7 +141,8 @@ import Foundation
                     precondition(!String(decoding: encoded, as: UTF8.self).contains("private"))
                 }
             } catch is MetalSampleError {
-                precondition(["/missing", "/invalid", "/empty", "/unexpected"].contains(mode))
+                precondition(["/missing", "/invalid", "/empty", "/unexpected",
+                              "/legacy", "/inactive", "/stray"].contains(mode))
             } catch OCRClientError.invalidResponse {
                 precondition(["/wrong", "/eof", "/timeout"].contains(mode))
             } catch is DecodingError {
