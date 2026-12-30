@@ -3,7 +3,7 @@
 #include <atomic>
 #include <chrono>
 
-// One active request per process. The inference loop runs on a separate thread.
+// Process-wide counters. Report only when a single request is active.
 namespace ocr_profile {
 struct Counter {
     std::atomic<long long> ns{0};

@@ -1,5 +1,5 @@
-// Developer-only worker: one local OCR request per line. stdout is the private
-// result channel, never a performance log. No HTTP listener is constructed.
+// Developer-only worker: one local OCR request per line (two lines per pair).
+// stdout is the private result channel. No HTTP listener is constructed.
 #include "arg.h"
 #include "build-info.h"
 #include "common.h"
@@ -102,6 +102,10 @@ static int serve(common_params & params) {
     server_routes routes(params, context);
     const auto start = Clock::now();
     if (!context.load_model(params)) {
+        return 3;
+    }
+    if (params.n_parallel == 2 && context.get_meta().slot_n_ctx != 8192) {
+        std::cerr << "Expected 8192 tokens per OCR slot" << std::endl;
         return 3;
     }
     routes.update_meta(context);
