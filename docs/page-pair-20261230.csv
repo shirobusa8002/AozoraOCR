@@ -1,0 +1,5 @@
+round,order,mode,loadMS,firstMS,totalMS,peakRSSBytes,pairedDecodes,page,bodySHA256,promptTokens,generatedTokens,cacheTokens,finishReason,accepted,matchesSerial,serialStable
+1,1,serial,11009.3505,50381.313375,88347.239,15637725184,,1,bd3672ff985149de8510a84556c15cd7b759562a7e64ed1a022464adf5edf6b9,1506,326,0,stop,0,,1
+1,1,serial,,,,,,2,51a4eb83604ac6095ae1088b42395b8b7acfc956fa6eb54a7157ed6c90193452,1353,228,145,stop,0,,1
+1,2,pair,3019.098666,73586.275708,73586.334375,16101883904,225,1,bd3672ff985149de8510a84556c15cd7b759562a7e64ed1a022464adf5edf6b9,1506,326,0,stop,0,1,
+1,2,pair,,,,,,2,51a4eb83604ac6095ae1088b42395b8b7acfc956fa6eb54a7157ed6c90193452,1498,228,0,stop,0,1,
