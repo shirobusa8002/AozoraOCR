@@ -2,15 +2,22 @@ import Foundation
 
 enum ExportFormat: Sendable { case aozora, markdown }
 struct TextExporter {
-    static func render(project: BookProject, format: ExportFormat) -> String {
+    static func render(project: BookProject, format: ExportFormat, imageSizes: [UUID: CGSize] = [:]) -> String {
         var output: [String] = []
         if !project.title.isEmpty { output.append(format == .markdown ? "# \(project.title)" : project.title) }
         if !project.author.isEmpty { output.append(project.author) }
         var previous: OCRResult?
         var previousPage: OCRPage?
         for page in project.pages.sorted(by: { $0.order < $1.order }) where page.status != .excluded {
-            guard let result = page.result else { previous = nil; previousPage = nil; continue }
+            let result = page.result ?? OCRResult()
+            let illustrations = page.orderedIllustrations
+            func insertImages(at boundary: Int) {
+                for item in illustrations where min(max(0, item.beforeBlock), result.blocks.count) == boundary {
+                    output.append(imageReference(item, format: format, size: imageSizes[item.id]))
+                }
+            }
             for restored in page.heldTexts + page.restoredTexts { output.append(format == .markdown ? markdownEmphasis(markdownRuby(restored)) : restored) }
+            insertImages(at: 0)
             for (index, block) in result.blocks.enumerated() {
                 let text = format == .markdown ? markdownEmphasis(markdownRuby(block.text)) : block.text
                 let formatted: String
@@ -25,13 +32,44 @@ struct TextExporter {
                 let endsSentence = previousBlock?.text.last.map { "。！？!?」』".contains($0) } ?? true
                 let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 let independentDialogue = (trimmed.first == "「" && trimmed.last == "」") || (trimmed.first == "『" && trimmed.last == "』")
-                let join = index == 0 && previous?.continuesToNextPage == true && result.continuesFromPreviousPage && previousPage != nil && previousBlock?.type != .heading && previousBlock?.type != .subheading && !endsSentence && page.heldTexts.isEmpty && page.restoredTexts.isEmpty && block.type != .heading && block.type != .subheading && !text.hasPrefix("　") && !independentDialogue && !output.isEmpty
+                let join = index == 0 && illustrations.allSatisfy { $0.beforeBlock != 0 } && previousPage?.illustrations.isEmpty != false && previous?.continuesToNextPage == true && result.continuesFromPreviousPage && previousPage != nil && previousBlock?.type != .heading && previousBlock?.type != .subheading && !endsSentence && page.heldTexts.isEmpty && page.restoredTexts.isEmpty && block.type != .heading && block.type != .subheading && !text.hasPrefix("　") && !independentDialogue && !output.isEmpty
                 if join { output[output.count - 1] += formatted } else { output.append(formatted) }
+                insertImages(at: index + 1)
             }
             previous = result; previousPage = page
         }
         return output.joined(separator: format == .aozora ? "\n" : "\n\n") + (output.isEmpty ? "" : "\n")
     }
+    static func imageReference(_ item: Illustration, format: ExportFormat, size: CGSize? = nil) -> String {
+        let label = item.description.isEmpty ? "挿絵" : item.description
+        // Description is plain text; prevent annotation delimiters or line breaks from corrupting the reference.
+        let safe = label.replacingOccurrences(of: "［", with: "〔").replacingOccurrences(of: "］", with: "〕")
+            .replacingOccurrences(of: "（", with: "(").replacingOccurrences(of: "）", with: ")")
+            .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        if format == .markdown {
+            let alt = safe.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+            return "![\(alt)](\(item.filename))"
+        }
+        let dimensions = size.map { "、横\(Int($0.width))×縦\(Int($0.height))" } ?? ""
+        return "［＃\(safe)（\(item.filename)\(dimensions)）入る］"
+    }
+
+    /// Build all assets before touching the destination. Missing source images never produce dangling references.
+    static func files(project: BookProject, name: String) throws -> [String: Data] {
+        var files: [String: Data] = [:]
+        var sizes: [UUID: CGSize] = [:]
+        for page in project.pages where page.status != .excluded {
+            for item in page.illustrations {
+                let image = try IllustrationImage.png(page: page, item: item)
+                files[item.filename] = image.data
+                sizes[item.id] = image.size
+            }
+        }
+        files[name + ".txt"] = Data(render(project: project, format: .aozora, imageSizes: sizes).utf8)
+        files[name + ".md"] = Data(render(project: project, format: .markdown, imageSizes: sizes).utf8)
+        return files
+    }
+
     private static func markdownRuby(_ input: String) -> String {
         // Match complete existing ruby elements and HTML tags first so they stay intact.
         // Explicit Aozora ruby takes priority over the implicit Han-only form.

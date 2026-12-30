@@ -45,6 +45,10 @@ struct OCRTransportTests {
             let data = try #require(request.httpBody)
             let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(json["model"] as? String == OCRSettings().model)
+            let responseFormat = try #require(json["response_format"] as? [String: Any])
+            let jsonSchema = try #require(responseFormat["json_schema"] as? [String: Any])
+            let schema = try #require(jsonSchema["schema"] as? [String: Any])
+            #expect((schema["required"] as? [String])?.contains("illustrations") == true)
             let messages = try #require(json["messages"] as? [[String: Any]])
             let contents = try #require(messages.last?["content"] as? [[String: Any]])
             let imageURL = try #require(contents.last?["image_url"] as? [String: String])
@@ -52,13 +56,14 @@ struct OCRTransportTests {
             let prefix = "data:image/jpeg;base64,"
             #expect(value.hasPrefix(prefix))
             #expect(Data(base64Encoded: String(value.dropFirst(prefix.count))) == expected)
-            let response = OCRResult(pageType: .body, blocks: [TextBlock(type: .paragraph, text: "本文")])
+            let response = OCRResult(pageType: .body, blocks: [TextBlock(type: .paragraph, text: "本文")], illustrations: [OCRIllustration(x: 0, y: 0.5, width: 1, height: 0.5, beforeBlock: 1, description: "図")])
             let resultData = try JSONEncoder().encode(response)
             return try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": String(decoding: resultData, as: UTF8.self)], "finish_reason": "stop"]]])
         })
         var settings = OCRSettings(); settings.endpoint = "http://localhost:1234"
         let response = try await client.recognize(page: page, settings: settings)
         #expect(response.result?.blocks.first?.text == "本文")
+        #expect(response.result?.illustrations?.first?.beforeBlock == 1)
     }
     @Test func sharedSessionDisablesProxiesAndRemoteEndpointRemainsBlocked() async throws {
         let first = LMStudioClient.defaultSession

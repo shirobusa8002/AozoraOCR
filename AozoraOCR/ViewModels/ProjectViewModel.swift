@@ -252,7 +252,7 @@ final class ProjectViewModel: ObservableObject {
                 guard !Task.isCancelled, let i = project.pages.firstIndex(where: { $0.id == id }) else { break }
                 var reconstruction: ParagraphReconstruction?
                 var reconstructionError: Error?
-                if let result = response.result, result.illustrations?.isEmpty != false, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed,
+                if let result = response.result, result.illustrations?.isEmpty != false, project.pages[i].illustrations.isEmpty, !project.pages[i].isProofread, !project.pages[i].reviewConfirmed,
                    (project.pages[i].pageTypeOverride ?? project.pages[i].suggestedPageType ?? result.pageType) == .body {
                     var candidate = project.pages[i]; candidate.result = result; candidate.result?.pageType = .body
                     let input = candidate

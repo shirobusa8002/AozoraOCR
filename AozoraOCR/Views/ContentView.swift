@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var showSearch = false
     @State private var zoom = 1.0
     @State private var preview = 0
+    @State private var showIllustrations = false
     var body: some View {
         VStack(spacing: 0) {
             HSplitView {
@@ -42,12 +43,21 @@ struct ContentView: View {
                     Button("選択ページを再判定") { model.reassessExisting(selectedOnly: true) }.disabled(model.selectedID == nil)
                     Button("未校正ページを一括再判定") { model.reassessExisting(selectedOnly: false) }
                 } label: { Label("画像と柱を再判定", systemImage: "text.viewfinder") }.disabled(model.isBusy || model.project.pages.isEmpty).help("画像の種別と柱・ページ番号の根拠を再解析")
-                Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.isBusy || model.project.pages.isEmpty).help("TXTとMarkdownを書き出す")
+                Button("書き出し", systemImage: "square.and.arrow.up") { export() }.disabled(model.isBusy || model.project.pages.isEmpty).help("TXT・Markdownと挿絵PNGを書き出す")
                 Button("検索・置換", systemImage: "magnifyingglass") { showSearch = true }.disabled(model.isBusy).help("書籍全体を検索・置換")
                 Button("設定", systemImage: "gear") { showSettings = true }.disabled(model.isBusy).help("書籍とOCRの設定")
             }
         }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
+        .sheet(isPresented: $showIllustrations) {
+            VStack(alignment: .leading) {
+                Text("挿絵の登録・編集").font(.headline)
+                if let index = model.selectedIndex {
+                    ScrollView { IllustrationEditor(model: model, page: model.project.pages[index]) }
+                }
+                Button("閉じる") { showIllustrations = false }.keyboardShortcut(.cancelAction)
+            }.padding().frame(width: 520, height: 680)
+        }
         .sheet(isPresented: $showSearch) { SearchView(model: model) }
         .alert("エラー", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
@@ -211,10 +221,15 @@ struct ContentView: View {
                         .accessibilityLabel("OCR文字を拡大").accessibilityIdentifier("ocr.font.increase")
                     Button("標準") { textDisplay.reset() }.accessibilityIdentifier("ocr.font.reset")
                 }.font(.caption)
+                Button("挿絵の登録・編集（\(model.project.pages[index].illustrations.count)件）") { showIllustrations = true }
+                    .disabled(model.isBusy).accessibilityIdentifier("illustration.manage")
                 if preview == 0 {
                     if let result = model.project.pages[index].result {
                         ScrollView {
-                            ForEach(result.blocks) { block in
+                            ForEach(Array(result.blocks.enumerated()), id: \.element.id) { blockIndex, block in
+                                ForEach(model.project.pages[index].orderedIllustrations.filter { min(max(0, $0.beforeBlock), result.blocks.count) == blockIndex }) { item in
+                                    IllustrationThumbnail(page: model.project.pages[index], item: item)
+                                }
                                 VStack(alignment: .leading) {
                                     Text(block.type == .heading ? "大見出し" : block.type == .subheading ? "中見出し" : block.type == .dialogue ? "会話" : "本文").font(.caption).foregroundStyle(.secondary)
                                     TextEditor(text: Binding(get: {
@@ -226,15 +241,27 @@ struct ContentView: View {
                                     if block.text.contains("《") || block.text.contains("判読") { Text("ルビ・判読箇所: " + block.text).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                                 }
                             }
+                            ForEach(model.project.pages[index].orderedIllustrations.filter { $0.beforeBlock >= result.blocks.count }) { item in
+                                IllustrationThumbnail(page: model.project.pages[index], item: item)
+                            }
                         }.disabled(model.isBusy)
                     } else {
+                        ScrollView {
+                            ForEach(model.project.pages[index].orderedIllustrations) { item in
+                                IllustrationThumbnail(page: model.project.pages[index], item: item)
+                            }
+                        }
                         Text("構造化された本文はありません。")
                         Button("本文を手入力") { model.project.pages[index].result = OCRResult(blocks: [TextBlock(type: .paragraph, text: "")]); model.project.pages[index].isProofread = true; model.project.pages[index].status = .completed }.disabled(model.isBusy)
                     }
                     if let raw = model.project.pages[index].rawResponse { DisclosureGroup("OCRの生応答") { ScrollView { Text(raw).font(.system(size: textDisplay.fontSize)).textSelection(.enabled) }.frame(maxHeight: 160) } }
                 } else {
                     let pageProject = BookProject(title: "", author: "", pages: [model.project.pages[index]], settings: model.project.settings)
-                    ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).font(.system(size: textDisplay.fontSize)).accessibilityIdentifier("ocr.preview.text").frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                    if !model.project.pages[index].illustrations.isEmpty {
+                        ScrollView { IllustratedPagePreview(page: model.project.pages[index], format: preview == 1 ? .aozora : .markdown, fontSize: textDisplay.fontSize) }
+                    } else {
+                        ScrollView { Text(TextExporter.render(project: pageProject, format: preview == 1 ? .aozora : .markdown)).font(.system(size: textDisplay.fontSize)).accessibilityIdentifier("ocr.preview.text").frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                    }
                 }
                 if let result = model.project.pages[index].result {
                     HStack {
@@ -294,13 +321,13 @@ struct ContentView: View {
         guard panel.runModal() == .OK, let directory = panel.url else { return }
         do {
             let name = (model.project.title.isEmpty ? "output" : model.project.title).replacingOccurrences(of: "/", with: "_")
-            let targets = [directory.appendingPathComponent(name + ".txt"), directory.appendingPathComponent(name + ".md")]
+            let files = try TextExporter.files(project: model.project, name: name)
+            let targets = files.keys.map { directory.appendingPathComponent($0) }
             if targets.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-                let alert = NSAlert(); alert.messageText = "既存の書き出しファイルを上書きしますか？"; alert.informativeText = "同名のTXTまたはMarkdownが既に存在します。"; alert.addButton(withTitle: "上書き"); alert.addButton(withTitle: "キャンセル")
+                let alert = NSAlert(); alert.messageText = "既存の書き出しファイルを上書きしますか？"; alert.informativeText = "同名のTXT・Markdownまたは挿絵PNGが既に存在します。"; alert.addButton(withTitle: "上書き"); alert.addButton(withTitle: "キャンセル")
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
             }
-            try TextExporter.render(project: model.project, format: .aozora).write(to: directory.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
-            try TextExporter.render(project: model.project, format: .markdown).write(to: directory.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8)
+            for (filename, bytes) in files { try bytes.write(to: directory.appendingPathComponent(filename), options: .atomic) }
         } catch { model.error = error.localizedDescription }
     }
 }
