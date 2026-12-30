@@ -106,7 +106,7 @@ echo "$?"
 
 - `--test` はビルド済みランタイムのマニフェストと模擬プロセスを使い、実モデルを読み込まずに採点、ログ、通信と異常終了処理を検査します。Intel向けに専用プロセスをビルドする場合は `ENGINE_ARCH=x86_64 Scripts/build_ocr_engine.sh` を使います。
 - `--comparison` で作る比較対象は同梱の縦書き原稿と図形のみの挿絵の2ページです。同時に生成する `mixed.png` は対象外です。同梱原稿だけを試す場合は第3引数に `AozoraOCR/Resources/RuntimeFixtures` を指定します。
-- 第4引数は周回数（1〜100）です。各周で両プロセスを起動し直し、奇数周はHTTP、偶数周は専用プロセスから始めます。各経路ではモデルを保持し、原稿順に1回ずつ処理します。再試行はありません。送信本文は実行中に各ページ1回だけ作成し、全周・両経路で同じバイト列を使います。別の実行と比較するときは `bodySHA256` を確認します。
+- 第4引数は周回数（1〜100）です。各周で各プロセスを起動し直します。通常の2経路比較では奇数周はHTTP、偶数周は専用プロセスから始めます。各経路ではモデルを保持し、原稿順に1回ずつ処理します。再試行はありません。送信本文は実行中に各ページ1回だけ作成し、全周・全経路で同じバイト列を使います。別の実行と比較するときは `bodySHA256` を確認します。
 
 ### 合成原稿の事前検査
 
@@ -127,7 +127,7 @@ swift Scripts/generate_illustration_fixture.swift .build/ocr-engine/extended --e
 
 | 終了コード | 判定 |
 |---|---|
-| 0 | 全ページで最終出力が一致し、両経路とも原稿別の基準に合格 |
+| 0 | 全ページで最終出力が一致し、全経路が原稿別の基準に合格 |
 | 1 | 同じ周の経路間で最終出力が異なる、またはHTTPの結果が初回から変化。精度不合格もある場合はこちらを優先 |
 | 2 | 引数、起動、通信、応答の読み取りなどで比較を完了できなかった |
 | 3 | 最終出力は一致したが、原稿別の基準に不合格 |
@@ -155,6 +155,7 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/rounds.jsonl --rounds 3 --
 [集計スクリプト](../Scripts/summarize_engine.py) には予定した周回数と1周のページ数を指定します。記録の欠落、順序や同一ページの送信本文の変更、通常測定とMetal診断の混在があれば終了コード2を返します。比較CLIと同じ終了コードで一致と精度を判定し、次の統計を出力します。
 
 - `matchingOutputs` は経路間の一致件数、`changedBaselines` は初回HTTPから変化したHTTPの件数です。`acceptedByPage` はページ順の合格回数です。
+- `qualityByPage` は各ページの周別の文字誤り数・ルビ未一致数、番号の判定別件数、検査項目や挿絵の不一致件数を示します。`failedChecks.continuity` は継続の不一致があった周の数です。方向を記録したログでは、前ページからの続き（`fromPrevious`）と次ページへの続き（`toNext`）の不一致もそれぞれ数えます。両方を誤る場合があるので合算しません。
 - `roundMS` は周ごとの往復合計、`includingLoadMS` はそこに各経路の起動を1回加えた時間です。画像準備や保存は含みません。
 - `roundStats`、`includingLoadStats`、`pageStats` はそれぞれ周合計、起動込み、ページ別の最小値・中央値・95パーセンタイル・最大値です。95パーセンタイルは昇順の件数×0.95を切り上げた順位を使うため、3周では最大値と同じです。
 
@@ -178,6 +179,8 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/metal.jsonl --rounds 1 --p
 ```sh
 c++ -std=c++17 Scripts/test_metal_profile.cpp -o .build/test-metal-profile && .build/test-metal-profile
 AOZORA_IQ3_ROWS2=1 .build/test-metal-profile
+AOZORA_IQ3_ROWS2=xxs .build/test-metal-profile
+AOZORA_IQ3_ROWS2=invalid .build/test-metal-profile
 Scripts/build_engine_comparison.sh --test
 python3 -B Scripts/test_summarize_engine.py
 ```
@@ -197,6 +200,28 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/rows2.jsonl --rounds 1 --p
 [単体試験](../Engine/benchmark-iq3.mm) はビルド済みのb13743のシェーダーを読み、実測で時間を占めた2形状のIQ3_S行列と3本のfloatベクトルを固定シードで作ります。SIMDグループが担当する行数を4（現行）、2、8と変え、順番を交代しながら各45回計測します。出力CSVの `median_gpu_us` はGPU時間の中央値（マイクロ秒）です。各ベクトルの現行出力を基準とし、ウォームアップを含めて全行をバイト単位で照合します。差があれば終了コード1、ビルド後の試験実行に失敗すると2を返します。
 
 実モデル試験の `--iq3-rows2` は専用プロセスの単一トークン生成時だけ、重み形状が6656 × 19968または19968 × 6656のIQ3_S行列とfloatベクトルの積に [2行の処理](../Engine/iq3-rows.h) を使います。入力評価、画像処理、ほかの形状や型では従来の処理を維持します。指定を外すと全演算が従来の処理に戻ります。1ページでも `iq3Rows2Calls` が0または未記録なら比較は終了コード2で停止します。Metal診断との同時指定はできません。3周以上試すときは比較CLIの第4引数と集計の `--rounds` をそろえます。
+
+### 専用プロセスの4行と2行を直接比較する
+
+Apple Siliconで上記のビルドと2ページの原稿生成を済ませてから実行します。両実験とも同じ実行ファイルでHTTP、専用の既定4行、専用の候補2行を順に測ります。各試験は別々に起動し、ログも分けます。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 3 --compare-iq3 \
+  > .build/ocr-engine/controlled.jsonl
+python3 Scripts/summarize_engine.py .build/ocr-engine/controlled.jsonl --rounds 3 --pages 2
+
+Scripts/benchmark_iq3.sh --iq3-xxs
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 3 --compare-iq3-xxs \
+  > .build/ocr-engine/xxs.jsonl
+python3 Scripts/summarize_engine.py .build/ocr-engine/xxs.jsonl --rounds 3 --pages 2
+```
+
+- `--compare-iq3` は上記のIQ3_Sの2形状、`--compare-iq3-xxs` はIQ3_XXSの6656 × 19968だけを変更します。いずれも単一トークン生成時に限ります。候補の対象演算の回数（`iq3Rows2Calls` または `iq3XXSRows2Calls`）がページごとに正であることを検査します。型の混在、対象外の経路での適用、Metal診断の併用はエラーです。
+- [実行順](../Scripts/EngineComparison/Trial.swift) は `executionOrder` に記録します。最初の3周は「HTTP→4行→2行」「2行→HTTP→4行」「4行→2行→HTTP」で各経路が各位置に1回ずつ入ります。6周で全順列を試し、以後繰り返します。
+- `sameOutput` はHTTPと4行（`direct`）、`candidateMatchesHTTP` と `candidateMatchesDirect` は2行（`candidate`）と各経路の一致を示します。全組と初回HTTPの安定性を確認し、さらに4行と2行の入力・生成・キャッシュのトークン数が全件一致したときだけ、集計に `paired` が出ます。
+- `paired` では周ごとの生成合計（`generationMS`）、往復合計（`roundMS`）、起動込み（`includingLoadMS`）を比較します。`savedPercent` は各周の（4行の時間 − 2行の時間）÷ 4行の時間 × 100、`medianSavedPercent` はその中央値です。正の値が短縮です。全経路が同じ誤りを返しても比較値は出ます。`accurate` が偽の結果は原因調査に限って使います。
 
 ## 挿絵OCRの実モデル試験
 
