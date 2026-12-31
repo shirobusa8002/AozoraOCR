@@ -8,6 +8,10 @@ enum ImageProcessingError: LocalizedError {
     case invalidImage, invalidCrop
     var errorDescription: String? { switch self { case .invalidImage: "画像を読み込めません。"; case .invalidCrop: "画像の切り抜き範囲が不正です。" } }
 }
+enum PreparationStage: String, CaseIterable {
+    case metadata, loadAndResize, cropAndRotate, jpeg, base64, assemble
+}
+
 struct ImageProcessor: Sendable {
     private static let imageContext = CIContext(options: [.useSoftwareRenderer: true])
     func importPages(urls: [URL]) throws -> [OCRPage] {
@@ -159,13 +163,14 @@ struct ImageProcessor: Sendable {
         }) else { return nil }
         return CGFloat((best.lowerBound + best.upperBound) / 2) / CGFloat(w)
     }
-    func prepareCGImage(page: OCRPage, settings: OCRSettings) throws -> CGImage {
+    func prepareCGImage(page: OCRPage, settings: OCRSettings, stage: ((PreparationStage) -> Void)? = nil) throws -> CGImage {
         try autoreleasepool {
         var stale = false
         let resolved = page.bookmark.flatMap { try? URL(resolvingBookmarkData: $0, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) } ?? page.sourceURL
         let accessed = resolved.startAccessingSecurityScopedResource()
         defer { if accessed { resolved.stopAccessingSecurityScopedResource() } }
         guard let source = CGImageSourceCreateWithURL(resolved as CFURL, nil), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: max(1, settings.maxImageDimension)] as CFDictionary) else { throw ImageProcessingError.invalidImage }
+        stage?(.loadAndResize)
         let c = page.crop.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !c.isNull, c.width > 0, c.height > 0, let cropped = image.cropping(to: CGRect(x: c.minX * CGFloat(image.width), y: c.minY * CGFloat(image.height), width: c.width * CGFloat(image.width), height: c.height * CGFloat(image.height)).integral) else { throw ImageProcessingError.invalidCrop }
         let degrees = Double(page.rotation) + page.deskewAngle
@@ -177,13 +182,15 @@ struct ImageProcessor: Sendable {
             guard let rotated = Self.imageContext.createCGImage(transformed, from: transformed.extent.integral) else { throw ImageProcessingError.invalidImage }
             rendered = rotated
         }
+        stage?(.cropAndRotate)
         return rendered
         }
     }
-    func prepareImage(page: OCRPage, settings: OCRSettings) throws -> Data {
+    func prepareImage(page: OCRPage, settings: OCRSettings, stage: ((PreparationStage) -> Void)? = nil) throws -> Data {
         try autoreleasepool {
-            let bitmap = NSBitmapImageRep(cgImage: try prepareCGImage(page: page, settings: settings))
+            let bitmap = NSBitmapImageRep(cgImage: try prepareCGImage(page: page, settings: settings, stage: stage))
             guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) else { throw ImageProcessingError.invalidImage }
+            stage?(.jpeg)
             return data
         }
     }

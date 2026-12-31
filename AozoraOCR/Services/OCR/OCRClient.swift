@@ -60,7 +60,8 @@ struct OCRClient: Sendable {
         return try JSONDecoder().decode(Models.self, from: await request(req)).data.map(\.id)
     }
     /// Freeze the exact bytes once when comparing inference backends.
-    static func preparePayload(page: OCRPage, settings: OCRSettings) throws -> Data {
+    static func preparePayload(page: OCRPage, settings: OCRSettings,
+                               sortedKeys: Bool = false, stage: ((PreparationStage) -> Void)? = nil) throws -> Data {
         let prompt = """
         あなたは日本語縦書き書籍のOCRです。右列から左列、各列は上から下に、画像の文字を忠実に転写してください。要約、校正、補完、創作は禁止。段落と全角空白、会話、句読点を保持。ルビは｜親文字《よみ》とし重複させない。認識した傍点は 奇跡［＃「奇跡」に傍点］ の形式で記録。ページ番号と反復する柱は本文と分け、章見出しは保持。挿絵の内容を本文として転写・創作しない。本文と挿絵が混在するときは本文だけをblocksに記録し、挿絵はillustrationsに分ける。illustrationsの範囲は送信画像の左上原点の0〜1座標。beforeBlockは直後の本文ブロックの0始まり番号（末尾はblocksの件数）、descriptionは底本の説明文がある場合のみ転写し、なければ空文字。挿絵だけのページはblocksを空配列にし、illustrationsに画像全体または挿絵の範囲を入れる。不明な文字は推測しない。JSONのみを返す。形式: {"pageType":"body|chapter|illustration|blank|unknown","pageNumber":null,"runningHeaders":[],"blocks":[{"type":"paragraph|dialogue|heading|subheading","text":"..."}],"continuesFromPreviousPage":false,"continuesToNextPage":false,"uncertainTexts":[],"illustrations":[{"x":0.0,"y":0.0,"width":1.0,"height":1.0,"beforeBlock":0,"description":""}]}
         """
@@ -77,12 +78,15 @@ struct OCRClient: Sendable {
         return try autoreleasepool {
             let marker = "IMAGE_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
             let body: [String: Any] = ["model": settings.model, "temperature": settings.temperature, "max_tokens": settings.maxTokens, "stream": false, "reasoning_effort": "low", "response_format": ["type": "json_schema", "json_schema": ["name": "page", "strict": true, "schema": schema]], "messages": [["role": "system", "content": "Reasoning strength: 8."], ["role": "user", "content": [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + marker]]]]]]
-            let template = try JSONSerialization.data(withJSONObject: body)
+            let template = try JSONSerialization.data(withJSONObject: body, options: sortedKeys ? [.sortedKeys] : [])
             guard let range = template.range(of: Data(marker.utf8)) else { throw OCRClientError.invalidResponse }
-            let image = try ImageProcessor().prepareImage(page: page, settings: settings)
+            stage?(.metadata)
+            let image = try ImageProcessor().prepareImage(page: page, settings: settings, stage: stage)
             let encoded = image.base64EncodedData()
+            stage?(.base64)
             var data = Data(capacity: template.count - range.count + encoded.count)
             data.append(template[..<range.lowerBound]); data.append(encoded); data.append(template[range.upperBound...])
+            stage?(.assemble)
             return data
         }
     }
