@@ -260,44 +260,40 @@ def summarize_pair_profile(row):
 
 
 def summarize_cpu(rows, rounds, pages):
-    require(1 <= rounds <= 100 and pages > 0 and len(rows) == rounds)
-    names = ["stock", "firstLayer", "projector"]
+    require(1 <= rounds <= 100 and pages > 0)
+    names = ["stock", "firstLayer"]
+    if any(r["variant"] == "projector" for r in rows):
+        names.append("projector")
+    require(len(rows) == rounds * len(names))
     digests = rows[0]["bodySHA256"]
     require(len(digests) == pages and all(re.fullmatch("[0-9a-f]{64}", d) for d in digests))
     summary = dict(mode="compare-cpu", rounds=rounds, pages=pages, equivalent=True, accurate=True)
     by_mode = {name: [] for name in names}
     threads = None
-
-    def flags(values):
-        require(isinstance(values, list) and len(values) == pages and all(type(v) is bool for v in values))
-        return all(values)
-
-    for i, row in enumerate(rows):
-        require(row["round"] == i+1 and row["bodySHA256"] == digests)
-        require([r["variant"] for r in row["runs"]] == names[i % 3:] + names[:i % 3])
-        stable = flags(row["baselineStable"])
-        require(i or stable)
-        summary["equivalent"] &= stable
-        for run in row["runs"]:
-            name = run["variant"]
-            placement = run["placement"]
-            require(placement["layers"] == 52 and placement["gpuOutput"] is True)
-            require(placement["cpuLayers"] == ([0] if name == "firstLayer" else []))
-            require(placement["gpuProjector"] is (name != "projector"))
-            counts = (placement["threads"], placement["batchThreads"])
-            require(all(type(n) is int and n > 0 for n in counts))
-            require(threads is None or counts == threads)
-            threads = counts
-            same = flags(run["sameOutput"])
-            require(name != "stock" or same)
-            summary["equivalent"] &= same
-            require(len(run["pages"]) == len(run["cpuMS"]) == pages)
-            for p in run["pages"]:
-                require(type(p["accepted"]) is bool and p["imageEncodeCalls"] > 0)
-                summary["accurate"] &= p["accepted"]
-                for key in ("predicted_n", "prompt_n", "cache_n"):
-                    require(type(p["timings"][key]) is int and p["timings"][key] >= 0)
-            by_mode[name].append(run)
+    for index, run in enumerate(rows):
+        cycle, position = divmod(index, len(names))
+        name = run["variant"]
+        require(run["round"] == cycle + 1 and run["bodySHA256"] == digests)
+        require(name == names[(cycle + position) % len(names)])
+        placement = run["placement"]
+        require(placement["layers"] == 52 and placement["gpuOutput"] is True)
+        require(placement["cpuLayers"] == ([0] if name == "firstLayer" else []))
+        require(placement["gpuProjector"] is (name != "projector"))
+        counts = (placement["threads"], placement["batchThreads"])
+        require(all(type(n) is int and n > 0 for n in counts))
+        require(threads is None or counts == threads)
+        threads = counts
+        same = run["sameOutput"]
+        require(isinstance(same, list) and len(same) == pages and all(type(v) is bool for v in same))
+        require(index or all(same))
+        summary["equivalent"] &= all(same)
+        require(len(run["pages"]) == len(run["cpuMS"]) == pages)
+        for p in run["pages"]:
+            require(type(p["accepted"]) is bool and p["imageEncodeCalls"] > 0)
+            summary["accurate"] &= p["accepted"]
+            for key in ("predicted_n", "prompt_n", "cache_n"):
+                require(type(p["timings"][key]) is int and p["timings"][key] >= 0)
+        by_mode[name].append(run)
 
     for name, runs in by_mode.items():
         wall = [sum(positive(p["elapsedMS"]) for p in r["pages"]) for r in runs]
@@ -316,8 +312,7 @@ def summarize_cpu(rows, rounds, pages):
         def workload(run):
             return [(p["timings"]["prompt_n"], p["timings"]["cache_n"], p["timings"]["predicted_n"])
                     for p in run["pages"]]
-        if all(all(row["baselineStable"]) for row in rows) and all(
-                all(b["sameOutput"]) and workload(a) == workload(b)
+        if all(all(a["sameOutput"]) and all(b["sameOutput"]) and workload(a) == workload(b)
                 for a, b in zip(by_mode["stock"], by_mode[name])):
             summary["paired"][name] = {
                 key: paired_stats(summary["stock"][key], summary[name][key])
@@ -326,7 +321,7 @@ def summarize_cpu(rows, rounds, pages):
 
 
 def summarize(rows, rounds, pages):
-    if rows and "runs" in rows[0] and "schedule" not in rows[0]:
+    if rows and "placement" in rows[0]:
         return summarize_cpu(rows, rounds, pages)
     if rows and "profile" in rows[0]:
         require(len(rows) == rounds == 1 and pages == 2)
