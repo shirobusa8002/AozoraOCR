@@ -355,6 +355,18 @@ import Foundation
         precondition(WorkerMode.firstThenPairs.groups(5).map(\.count) == [1,2,2])
         precondition(WorkerMode.pairs.groups(5).map(\.count) == [2,2,1])
         precondition(Set((1...6).map { BookSchedule.order(round: $0) }).count == 6)
+        for mode in [WorkerMode.packControl, .packed, .packAudit] {
+            precondition(mode.groups(6).map(\.count) == [2,2,2])
+            let run = try base.direct(inputs, mode: mode)
+            precondition(run.replies.compactMap(\.pairedDecodes) == [1,1,1])
+            precondition(run.replies.compactMap(\.packMMA) == (mode == .packAudit ? [56,56,56] : []))
+        }
+        let fallback = Backends(runtime: base.runtime, worker: base.worker, manifest: base.manifest,
+                                configuration: .init(modelPath: "/fallback", projectorPath: "/unused"), settings: base.settings)
+        do {
+            _ = try fallback.direct(inputs, mode: .packed)
+            preconditionFailure("Unconverted worker accepted")
+        } catch MetalSampleError.unexpectedOrIncomplete {}
         for mode in [WorkerMode.firstThenPairs, .pairs] {
             for count in [1,5,6] {
                 let run = try base.direct(Array(inputs.prefix(count)), mode: mode)
@@ -394,7 +406,11 @@ import Foundation
         }
         let revision = mode == "/wrong" ? "wrong" : RuntimeManifest.bundledCommit
         if ProcessInfo.processInfo.environment["AOZORA_PAGE_PAIR"] == "groups" {
-            print("{\"revision\":\"\(revision)\",\"groupProtocol\":1}")
+            var ready: [String: Any] = ["revision": revision, "groupProtocol": 1]
+            if getenv("AOZORA_PACK_TRIAL") != nil {
+                ready["packReady"] = mode != "/fallback" && getenv("AOZORA_PACK") != nil
+            }
+            try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: ready) + Data([10]))
             fflush(stdout)
             var index = 0
             while let header = readLine(), let count = Int(header) {
@@ -406,6 +422,7 @@ import Foundation
                     var row: [String: Any] = ["pageIndex": index == 2 && mode == "/wrong-index" ? 1 : index,
                         "content": String(index), "finish_reason": "stop", "elapsed_ms": 1,
                         "timings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(timings))]
+                    if i == 1 && getenv("AOZORA_PACK_AUDIT") != nil { row["packMMA"] = 56 }
                     if i == 1 { row["pairedDecodes"] = mode == "/zero-group" ? 0 : 1 }
                     try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: row) + Data([10]))
                     index += 1

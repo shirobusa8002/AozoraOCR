@@ -25,6 +25,13 @@ int main() {
     { Decode both(metal, false, 2, 0, true); assert(metal.fixed_pair() == fixed); }
     assert(!metal.fixed_pair());
     { Decode tail(metal, true, 1, 9, false, true); assert(!metal.fixed_pair()); }
+    { Decode both(metal, false, 2, 0, true); assert(!metal.packed_decode(true)); }
+    pack_ready = true;
+    { Decode prompt(metal, false, 2, 0); assert(!metal.packed_decode(true) && !metal.packed_decode(false)); }
+    { Decode both(metal, false, 2, 0, true); assert(metal.packed_decode(true) && !metal.packed_decode(false)); }
+    { Decode tail(metal, false, 1, 9, false, true); assert(metal.packed_decode(false) == packing()); }
+    assert(!metal.packed_decode(true) && !metal.packed_decode(false));
+    pack_ready = false;
     ++metal.fixed_calls;
     metal.reset(false);
     assert(metal.fixed_calls == 0);
