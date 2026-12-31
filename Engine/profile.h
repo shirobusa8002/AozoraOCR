@@ -25,6 +25,7 @@ struct Counter {
     };
 };
 
+inline std::atomic<int> projector_device{-1};
 inline Counter image;
 inline Counter grammar;
 } // namespace ocr_profile

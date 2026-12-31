@@ -5,6 +5,7 @@
 #include "common.h"
 #include "server-context.h"
 #include "profile.h"
+#include "llama-model.h"
 #include "metal-profile.h"
 
 #include <chrono>
@@ -19,6 +20,34 @@ using Clock = std::chrono::steady_clock;
 
 static double milliseconds(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+// Process-wide user and kernel CPU time, summed across all worker threads.
+static double cpu_ms() {
+    rusage u{};
+    if (getrusage(RUSAGE_SELF, &u) != 0) { throw std::runtime_error("getrusage failed"); }
+    return 1000.0 * (u.ru_utime.tv_sec + u.ru_stime.tv_sec) +
+           (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
+}
+
+static json placement(llama_context * ctx) {
+    const auto * model = llama_get_model(ctx);
+    const int layers = llama_model_n_layer(model);
+    json cpu = json::array();
+    for (int i = 0; i < layers; ++i) {
+        const auto type = ggml_backend_dev_type(model->dev_layer(i));
+        if (type == GGML_BACKEND_DEVICE_TYPE_CPU) { cpu.push_back(i); }
+        else if (type != GGML_BACKEND_DEVICE_TYPE_GPU && type != GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            throw std::runtime_error("Unknown layer device");
+        }
+    }
+    const auto vision = ocr_profile::projector_device.load();
+    const auto output = ggml_backend_dev_type(model->dev_output());
+    auto gpu = [](int type) { return type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU; };
+    if (!gpu(vision) && vision != GGML_BACKEND_DEVICE_TYPE_CPU) { throw std::runtime_error("No projector"); }
+    return {{"layers", layers}, {"cpuLayers", cpu}, {"gpuOutput", gpu(output)},
+            {"gpuProjector", gpu(vision)}, {"threads", llama_n_threads(ctx)},
+            {"batchThreads", llama_n_threads_batch(ctx)}};
 }
 
 static long peak_rss_bytes() {
@@ -115,6 +144,8 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
     try {
         json ready = {{"revision", llama_commit()}, {"load_ms", milliseconds(start)},
                             {"peak_rss_bytes", peak_rss_bytes()}};
+        const bool cpu_trial = std::getenv("AOZORA_CPU_TRIAL") != nullptr;
+        if (cpu_trial) { ready["placement"] = placement(context.get_llama_context()); }
         if (grouped) { ready["groupProtocol"] = 1; }
         std::cout << ready.dump() << std::endl;
         int page = 0;
@@ -152,7 +183,10 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
                 publish(std::move(last));
                 continue;
             }
-            publish(infer(routes, std::move(body), profile_metal));
+            const double before = cpu_trial ? cpu_ms() : 0;
+            auto reply = infer(routes, std::move(body), profile_metal);
+            if (cpu_trial) { reply["cpuMS"] = cpu_ms() - before; }
+            publish(std::move(reply));
         }
         if (!std::cin.eof()) {
             status = 4;

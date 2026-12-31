@@ -35,7 +35,7 @@ FetchContent_MakeAvailable(llama)
 
 add_executable(aozora-engine main.cpp)
 target_compile_features(aozora-engine PRIVATE cxx_std_17)
-target_include_directories(aozora-engine PRIVATE "${llama_SOURCE_DIR}/tools/server")
+target_include_directories(aozora-engine PRIVATE "${llama_SOURCE_DIR}/tools/server" "${llama_SOURCE_DIR}/src")
 target_link_libraries(aozora-engine PRIVATE server-context)
 
 # Fail at configure time if a pinned insertion point has moved or become ambiguous.
@@ -91,6 +91,18 @@ profile_calls(server-context server-context.cpp
     "res = mtmd_batch_encode[(]mbatch.get[(][)][)]" 1 image)
 profile_calls(llama-common sampling.cpp
     "llama_sampler_(apply[(]grmr|accept[(]gsmpl->grmr), [^;]+" 5 grammar)
+
+# Report the projector backend actually selected after initialization.
+get_target_property(dir mtmd SOURCE_DIR)
+get_target_property(files mtmd SOURCES)
+file(READ "${dir}/mtmd-subcontext.cpp" code)
+insert_before(code "    ptrs.push_back(backend_cpu);"
+    "    ocr_profile::projector_device = ggml_backend_dev_type(ggml_backend_get_device(backend));")
+set(copy "${CMAKE_CURRENT_BINARY_DIR}/profiled-mtmd-subcontext.cpp")
+file(GENERATE OUTPUT "${copy}" CONTENT "#include \"${CMAKE_CURRENT_SOURCE_DIR}/profile.h\"\n${code}")
+list(REMOVE_ITEM files mtmd-subcontext.cpp)
+list(APPEND files "${copy}")
+set_property(TARGET mtmd PROPERTY SOURCES "${files}")
 
 if(GGML_METAL)
     get_target_property(dir ggml-metal SOURCE_DIR)
