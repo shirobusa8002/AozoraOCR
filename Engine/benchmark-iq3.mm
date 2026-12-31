@@ -19,6 +19,8 @@
 #define GGML_COMMON_DECL_CPP
 #include "ggml-common.h"
 #include "iq3-tensors.h"
+#include "iq3-repack.h"
+#include <chrono>
 #include "ggml-metal/ggml-metal-impl.h"
 
 static_assert(N_R0_IQ3_S == 4 && N_SG_IQ3_S == 2 && QK_K == 256, "Recheck b13743 launch layout");
@@ -475,12 +477,47 @@ static bool compare_fixed(id<MTLDevice> dev, id<MTLCommandQueue> queue, id<MTLLi
     return exact;
 }
 
+static void read_tensor(FILE * file, const iq3::Tensor & t, void * dst) {
+    if (fseeko(file, t.offset, SEEK_SET) || std::fread(dst, 1, t.bytes, file) != t.bytes) {
+        throw std::runtime_error("Cannot read IQ3_S weights");
+    }
+}
+
+static void verify_layouts(FILE * file, const std::vector<iq3::Tensor> & tensors) {
+    using namespace iq3;
+    const size_t bytes = tensors.front().bytes;
+    std::vector<unsigned char> plain(bytes), packed(bytes), restored(bytes);
+    std::puts("name,layout,bytes,pack_us,unpack_us");
+    for (const auto & t : tensors) {
+        if (t.bytes != bytes) { throw std::runtime_error("Unexpected IQ3_S size"); }
+        read_tensor(file, t, plain.data());
+        for (Order order : {Order::stock, Order::fields, Order::rows4}) {
+            using Clock = std::chrono::steady_clock;
+            using US = std::chrono::duration<double, std::micro>;
+            std::memset(restored.data(), 0xff, bytes);
+            auto start = Clock::now();
+            transform<false>(order, plain.data(), packed.data(), t.columns, t.rows);
+            auto middle = Clock::now();
+            transform<true>(order, packed.data(), restored.data(), t.columns, t.rows);
+            auto end = Clock::now();
+            if (std::memcmp(plain.data(), restored.data(), bytes)) {
+                throw std::runtime_error("IQ3_S round trip failed for " + t.name);
+            }
+            const char * layout = order == Order::stock ? "copy" : order == Order::fields ? "fields" : "rows4";
+            std::printf("%s,%s,%zu,%.3f,%.3f\n", t.name.c_str(), layout, bytes,
+                        US(middle-start).count(), US(end-middle).count());
+        }
+    }
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
-            if (argc == 4 && !std::strcmp(argv[2], "--iq3-s-index")) {
+            const bool repack = argc == 4 && !std::strcmp(argv[2], "--iq3-s-repack");
+            if (repack || (argc == 4 && !std::strcmp(argv[2], "--iq3-s-index"))) {
                 std::unique_ptr<FILE, decltype(&fclose)> file(std::fopen(argv[3], "rb"), fclose);
                 auto tensors = iq3::targets(file.get());
+                if (repack) { verify_layouts(file.get(), tensors); return 0; }
                 std::puts("name,type,columns,rows,bytes");
                 for (const auto & t : tensors) {
                     std::printf("%s,IQ3_S,%d,%d,%zu\n", t.name.c_str(), t.columns, t.rows, t.bytes);
@@ -494,7 +531,7 @@ int main(int argc, char ** argv) {
             const bool tilesS = argc == 3 && std::strcmp(argv[2], "--mma-tiles-s") == 0;
             const bool fixed = argc == 3 && std::strcmp(argv[2], "--mma-fixed-s") == 0;
             if (argc != 2 && !xxs && !paired && !mma && !tiles && !tilesS && !fixed) {
-                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s | --iq3-s-index GGUF]");
+                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s | --iq3-s-index GGUF | --iq3-s-repack GGUF]");
             }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
