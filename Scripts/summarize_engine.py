@@ -113,19 +113,25 @@ def page_quality(measurements):
 def summarize_pairs(rows, rounds):
     require(len(rows) == rounds)
     fixed = "fixedFirst" in rows[0]
+    default = "compare-fixed-s" if fixed else "compare-pair"
+    mode = rows[0].get("experiment", default)
+    require(mode == default or (fixed and mode == "compare-aa"))
+    aa = mode == "compare-aa"
     control, candidate = ("stock", "fixed") if fixed else ("serial", "pair")
     first = rows[0]["bodySHA256"]
     require(isinstance(first, list) and len(first) == 2 and first[0] != first[1])
     require(all(re.fullmatch("[0-9a-f]{64}", digest) for digest in first))
     equivalent, accurate = True, True
     for i, row in enumerate(rows):
+        require(row.get("experiment", default) == mode)
         require(row["round"] == i + 1 and row["fixedFirst" if fixed else "pairFirst"] is bool(i % 2))
         require(row["bodySHA256"] == first)
-        counts = ("stockDecodes", "fixedDecodes", "fixedCalls") if fixed else ("pairedDecodes",)
+        counts = ("stockDecodes", "fixedDecodes") if fixed else ("pairedDecodes",)
         for key in counts:
             require(type(row[key]) is int and row[key] > 0)
         if fixed:
-            require(row["fixedCalls"] == 56 * row["fixedDecodes"])
+            require(type(row["fixedCalls"]) is int)
+            require(row["fixedCalls"] == (0 if aa else 56 * row["fixedDecodes"]))
         for key in ("baselineStable", "sameOutput"):
             flags = row[key]
             require(isinstance(flags, list) and len(flags) == 2 and all(type(v) is bool for v in flags))
@@ -143,9 +149,9 @@ def summarize_pairs(rows, rounds):
                 require(not DISPATCH_FIELDS.intersection(page) and "metal" not in page)
             a, b = [positive(p["elapsedMS"]) for p in run["pages"]]
             require(a == run["firstMS"] and run["totalMS"] == (a + b if name == "serial" else b))
-    summary = dict(mode="compare-fixed-s" if fixed else "compare-pair",
+    summary = dict(mode=mode,
                    rounds=rounds, pages=2, equivalent=equivalent, accurate=accurate)
-    for key in counts:
+    for key in counts + (("fixedCalls",) if fixed else ()):
         summary[key] = [r[key] for r in rows]
     for name in (control, candidate):
         runs = [row[name] for row in rows]
@@ -153,11 +159,29 @@ def summarize_pairs(rows, rounds):
                              includingLoadMS=[r["totalMS"] + r["loadMS"] for r in runs],
                              peakRSSBytes=max(r["peakRSSBytes"] for r in runs),
                              qualityByPage=[page_quality([r["pages"][p] for r in runs]) for p in range(2)])
+    metrics = ["firstMS", "totalMS", "includingLoadMS"]
+    if aa:
+        metrics.extend(["loadMS", "generation1MS", "generation2MS"])
+        work = []
+        for name in (control, candidate):
+            runs = [row[name] for row in rows]
+            summary[name]["loadMS"] = [r["loadMS"] for r in runs]
+            for i in range(2):
+                timings = [r["pages"][i]["timings"] for r in runs]
+                summary[name][f"generation{i+1}MS"] = [positive(t["predicted_ms"]) for t in timings]
+            for row, run in zip(rows, runs):
+                tokens = tuple(p["timings"][k] for p in run["pages"]
+                               for k in ("prompt_n", "cache_n", "predicted_n"))
+                require(all(type(n) is int and n >= 0 for n in tokens))
+                work.append((tokens, row[name + "Decodes"]))
+        summary["sameWork"] = len(set(work)) == 1
+        if not summary["sameWork"]:
+            return summary
     # Cache reuse differs between one and two slots. Report end-to-end times
     # only, without attributing differences to individual GPU operations.
     if equivalent:
         summary["paired"] = {key: paired_stats(summary[control][key], summary[candidate][key])
-                             for key in ("firstMS", "totalMS", "includingLoadMS")}
+                             for key in metrics}
     return summary
 
 

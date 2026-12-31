@@ -333,6 +333,17 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(summary["mode"], "compare-fixed-s")
         self.assertEqual(summary["paired"]["totalMS"]["medianSavedPercent"], 20)
         self.assertNotIn("paired", summarize([dict(fixed, baselineStable=[True]*2, sameOutput=[False]*2)], 1, 2))
+        aa = dict(fixed, experiment="compare-aa", fixedCalls=0)
+        second = dict(aa, round=2, fixedFirst=True)
+        aa_summary = summarize([aa, second], 2, 2)
+        self.assertEqual(aa_summary["mode"], "compare-aa")
+        self.assertTrue(aa_summary["sameWork"])
+        for key in ("generation1MS", "generation2MS", "loadMS"):
+            self.assertEqual(aa_summary["paired"][key]["savedMS"], [0, 0])
+        self.assertNotIn("paired", summarize([dict(aa, fixedDecodes=6)], 1, 2))
+        for change in [dict(experiment="compare-fixed-s", fixedCalls=280), dict(fixedCalls=1)]:
+            with self.assertRaises(ValueError):
+                summarize([aa, dict(second, **change)], 2, 2)
         for change in [dict(fixedCalls=0), dict(fixedCalls=279), dict(stockDecodes=0), dict(fixedFirst=True),
                        dict(stock=result(7, 10, 17)), dict(fixed=result(6, 8, 14))]:
             with self.subTest(change=change), self.assertRaises(ValueError):
