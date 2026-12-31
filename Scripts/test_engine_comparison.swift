@@ -66,6 +66,27 @@ import Foundation
         precondition(topHalf.lostInterior > full.darkInterior / 2 && topHalf.lostInterior < full.darkInterior)
     }
 
+    static func checkCPUTrial() throws {
+        let base = ["--model", "model", "--n-gpu-layers", "99"]
+        let standard = try CPUVariant.stock.arguments(base)
+        let first = try CPUVariant.firstLayer.arguments(base)
+        let projector = try CPUVariant.projector.arguments(base)
+        precondition(standard == base && first == ["--model", "model", "--n-gpu-layers", "52"])
+        precondition(projector == base + ["--no-mmproj-offload"])
+        for index in 0..<3 {
+            precondition(Set((1...3).map { CPUVariant.order($0)[index] }) == Set(CPUVariant.allCases))
+        }
+        for mode in CPUVariant.allCases {
+            let placement = CPUPlacement(layers: 52, cpuLayers: mode == .firstLayer ? [0] : [],
+                                         gpuOutput: true, gpuProjector: mode != .projector, threads: 4, batchThreads: 4)
+            precondition(CPUVariant.allCases.filter { placement.matches($0) } == [mode])
+        }
+        do {
+            _ = try CPUVariant.firstLayer.arguments(projector)
+            preconditionFailure("Do not combine CPU variants")
+        } catch OCRClientError.invalidResponse {}
+    }
+
     static func checkPairProfile() {
         func sample(_ width: Int, count: Int = 3, functions: [String] = ["kernel_mul_mv_iq3_xxs_f32"]) -> MetalSample {
             let group = MetalSample.Group(op: "MUL_MAT", sourceType: "iq3_xxs",
@@ -420,6 +441,7 @@ import Foundation
         let corpus = try RuntimeRegressionCorpus.load(directory: directory)
         try checkCorpus(corpus)
         try checkQualityAudit()
+        try checkCPUTrial()
         checkPairProfile()
         try checkSyntheticInk()
         let fixture = corpus.fixtures[0]
