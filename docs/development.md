@@ -486,3 +486,17 @@ python3 -m json.tool --compact docs/metal-pair-20261230.json | \
 オリジナルの図形と縦書き本文を使う合成原稿は、`swift Scripts/generate_illustration_fixture.swift /tmp/aozora-illustrations`で生成します。上記のOCR検証CLIをビルドし、`mixed.png`と`illustration.png`をそれぞれ入力してください。`--output`を指定すると、登録した挿絵を含むプロジェクトの保存・再読込を検査し、TXT・Markdown・PNGを出力します。
 
 OCRプロンプト版は2、ランタイム検証手順版は3です。挿絵の応答形式を追加したため、手順版2の実モデル合格記録は現行版の合格として流用しません。旧手順での評価結果は検証記録に履歴として保持します。
+
+### 同じ2スロットを比較する
+
+合成2ページと比較CLIを準備し、他のGPU試験やビルドを終えてから実行する。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 4 --compare-aa > .build/aa.jsonl
+python3 -B Scripts/summarize_engine.py .build/aa.jsonl --rounds 4 --pages 2
+```
+
+既存の固定形状比較と同じログ形式で、`experiment=compare-aa` のときだけ `stock` がA、`fixed` がBを表す。どちらも通常の2スロットで `fixedCalls` は0。奇数周はAB、偶数周はBA。各回プロセスを起動し、診断・再試行なしで同じ本文を送る。初回の起動時間を含む値は `includingLoadMS`、モデル読み込み後の2ページ完了は `totalMS`。2回目以降もプロセス間でモデルは共有しない。OSのファイルキャッシュは制御しない。
+
+`generation1MS` と `generation2MS` は各スロットの生成時間で、一部重なる。入力・キャッシュ・生成トークン数や同時生成回数が異なると `sameWork=false` になり、周別の速度差を集計しない。最終JSON・終了理由の一致と正解判定は別に確認する。
