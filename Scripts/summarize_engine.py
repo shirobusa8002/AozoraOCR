@@ -262,12 +262,15 @@ def summarize_pair_profile(row):
 def summarize_cpu(rows, rounds, pages):
     require(1 <= rounds <= 100 and pages > 0)
     names = ["stock", "firstLayer"]
-    if any(r["variant"] == "projector" for r in rows):
+    include_projector = rows[0].get("includeProjector", False)
+    require(type(include_projector) is bool)
+    require(all(r.get("includeProjector", False) is include_projector for r in rows))
+    if include_projector:
         names.append("projector")
     require(len(rows) == rounds * len(names))
     digests = rows[0]["bodySHA256"]
     require(len(digests) == pages and all(re.fullmatch("[0-9a-f]{64}", d) for d in digests))
-    summary = dict(mode="compare-cpu", rounds=rounds, pages=pages, equivalent=True, accurate=True)
+    summary = dict(mode="compare-cpu-all" if include_projector else "compare-cpu", rounds=rounds, pages=pages, equivalent=True, accurate=True)
     by_mode = {name: [] for name in names}
     threads = None
     for index, run in enumerate(rows):

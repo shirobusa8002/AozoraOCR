@@ -21,7 +21,7 @@ class SummaryTests(unittest.TestCase):
         def trial(name):
             placement = dict(layers=52, cpuLayers=[0] if name == "firstLayer" else [], gpuOutput=True,
                              gpuProjector=name != "projector", threads=4, batchThreads=4)
-            return dict(round=1, bodySHA256=["a"*64], variant=name, placement=placement, loadMS=500, cpuMS=[150],
+            return dict(round=1, bodySHA256=["a"*64], includeProjector=True, variant=name, placement=placement, loadMS=500, cpuMS=[150],
                         pages=[dict(elapsedMS=100 if name == "stock" else 120, accepted=False,
                                     imageEncodeCalls=1, imageEncodeMS=10, peakRSSBytes=300,
                                     timings=dict(predicted_n=12, prompt_n=8, cache_n=0, predicted_ms=80))],
@@ -39,7 +39,10 @@ class SummaryTests(unittest.TestCase):
                 summarize([runs[0], dict(runs[1], **change), runs[2]], 1, 1)
         with self.assertRaises(ValueError):
             summarize(runs[::-1], 1, 1)
-        two = runs[:2] + [dict(r, round=2) for r in runs[1::-1]]
+        with self.assertRaises(ValueError):
+            summarize(runs[:2], 1, 1)
+        two = [dict(r, includeProjector=False) for r in runs[:2]]
+        two += [dict(r, round=2) for r in two[::-1]]
         self.assertEqual(summarize(two, 2, 1)["stock"]["cpuMS"], [150, 150])
         for bad in (two[:-1], two[:2]+two[3:]+two[2:3], two[:3]+[dict(two[3], bodySHA256=["b"*64])]):
             with self.assertRaises(ValueError):

@@ -200,6 +200,8 @@ struct CPUTrial: Encodable {
     let round: Int
     let bodySHA256: [String]
     let variant: CPUVariant
+    // Mark the three-way run even if the projector fails before it emits a row.
+    let includeProjector: Bool?
     let placement: CPUPlacement
     let loadMS: Double
     let cpuMS: [Double]
@@ -221,6 +223,7 @@ struct CPUTrial: Encodable {
                 let baseline = reference ?? trial.replies
                 reference = baseline
                 let report = Self(round: round, bodySHA256: inputs.map(\.digest), variant: variant,
+                    includeProjector: includeProjector ? true : nil,
                     placement: placement, loadMS: trial.loadMS, cpuMS: trial.replies.compactMap(\.cpuMS),
                     pages: zip(trial.replies, inputs).map { Measurement($0, fixture: $1.fixture) },
                     sameOutput: zip(baseline, trial.replies).map { $0.matches($1) })
