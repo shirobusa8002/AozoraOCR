@@ -336,7 +336,78 @@ def summarize_cpu(rows, rounds, pages):
     return summary
 
 
+def summarize_prefetch(rows, rounds, pages):
+    require(1 <= rounds <= 100 and pages >= 2 and len(rows) == 2 * rounds)
+    stages = ("metadata", "loadAndResize", "cropAndRotate", "jpeg", "base64", "assemble")
+    summary = dict(mode="compare-prefetch", rounds=rounds, pages=pages, equivalent=True, accurate=True)
+    trials = {"serial": [], "prefetch": []}
+    identity = workload = None
+    comparable = True
+
+    def nonnegative(x):
+        require(type(x) in (float, int) and math.isfinite(x) and x >= 0)
+        return x
+
+    for index, row in enumerate(rows):
+        cycle, position = divmod(index, 2)
+        require(row["round"] == cycle+1 and row["prefetch"] is bool((cycle+position) % 2))
+        require(len(row["pages"]) == len(row["samples"]) == len(row["deliveredMS"]) == len(row["sameOutput"]) == pages)
+        require(all(type(x) is bool for x in row["sameOutput"]))
+        require(index or all(row["sameOutput"]))
+        summary["equivalent"] &= all(row["sameOutput"])
+        current = [(s["bodySHA256"], positive(s["bytes"])) for s in row["samples"]]
+        require(all(re.fullmatch("[0-9a-f]{64}", digest) for digest, _ in current))
+        require(identity is None or current == identity)
+        identity = current
+        tokens = []
+        last = 0
+        for j, (p, sample, delivered) in enumerate(zip(row["pages"], row["samples"], row["deliveredMS"])):
+            require(type(p["accepted"]) is bool)
+            summary["accurate"] &= p["accepted"]
+            counts = tuple(p["timings"][key] for key in ("prompt_n", "cache_n", "predicted_n"))
+            require(all(type(x) is int and x >= 0 for x in counts))
+            tokens.append(counts)
+            prepare = positive(sample["prepareMS"])
+            wait = nonnegative(sample["waitMS"])
+            overlap = nonnegative(sample["overlapMS"])
+            gpu = nonnegative(sample["gpuOverlapMS"])
+            require(gpu <= overlap + 0.001 and overlap <= prepare + 0.001)
+            if not j or not row["prefetch"]:
+                require(gpu == overlap == 0)
+            require(sum(nonnegative(sample["stageMS"][key]) for key in stages) <= prepare + 0.001)
+            require(positive(delivered) + 0.1 >= last + wait + positive(p["elapsedMS"]))
+            last = delivered
+        if workload is None:
+            workload = tokens
+        comparable &= workload == tokens
+        trials["prefetch" if row["prefetch"] else "serial"].append(row)
+
+    for name, runs in trials.items():
+        samples = [s for r in runs for s in r["samples"][1:]]
+        summary[name] = dict(
+            firstMS=[r["deliveredMS"][0] for r in runs],
+            totalMS=[r["deliveredMS"][-1] for r in runs],
+            includingLoadMS=[positive(r["loadMS"]) + r["deliveredMS"][-1] for r in runs],
+            nextWaitMS=[sum(s["waitMS"] for s in r["samples"][1:]) for r in runs],
+            nextPrepareMS=[sum(s["prepareMS"] for s in r["samples"][1:]) for r in runs],
+            nextStageMedianMS={k: statistics.median(s["stageMS"][k] for s in samples) for k in stages},
+            overlapMS=[sum(s["overlapMS"] for s in r["samples"][1:]) for r in runs],
+            gpuOverlapMS=[sum(s["gpuOverlapMS"] for s in r["samples"][1:]) for r in runs],
+            gpuOverlapPages=sum(s["gpuOverlapMS"] > 0 for s in samples),
+            maxNextBodyBytes=max(s["bytes"] for s in samples),
+            peakRSSBytes=max(positive(p["peakRSSBytes"]) for r in runs for p in r["pages"]),
+            qualityByPage=[page_quality([r["pages"][j] for r in runs]) for j in range(pages)])
+    summary["cliPeakRSSBytes"] = max(positive(r["cliPeakRSSBytes"]) for r in rows)
+    summary["sameWorkload"] = comparable
+    if comparable and summary["equivalent"]:
+        summary["paired"] = {k: paired_stats(summary["serial"][k], summary["prefetch"][k])
+                             for k in ("firstMS", "totalMS", "includingLoadMS", "nextWaitMS")}
+    return summary
+
+
 def summarize(rows, rounds, pages):
+    if rows and "prefetch" in rows[0]:
+        return summarize_prefetch(rows, rounds, pages)
     if rows and "placement" in rows[0]:
         return summarize_cpu(rows, rounds, pages)
     if rows and "profile" in rows[0]:

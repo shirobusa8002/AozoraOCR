@@ -17,6 +17,34 @@ class SummaryTests(unittest.TestCase):
                     row["baselineStable"] = True
                 self.rows.append(row)
 
+    def test_preparation_requires_real_timing_and_identical_payloads(self):
+        def run(ahead):
+            samples = [dict(bodySHA256=str(i)*64, bytes=100, waitMS=8, prepareMS=7,
+                            overlapMS=0, gpuOverlapMS=0, stageMS=dict(metadata=1, loadAndResize=1,
+                                cropAndRotate=1, jpeg=1, base64=1, assemble=1)) for i in range(2)]
+            if ahead:
+                samples[1].update(overlapMS=7, gpuOverlapMS=5, waitMS=0.2)
+            return dict(prefetch=ahead, round=1, loadMS=10, cliPeakRSSBytes=42, sameOutput=[True]*2,
+                        samples=samples, deliveredMS=[109, 210 if ahead else 218],
+                        pages=[dict(accepted=False, peakRSSBytes=123, elapsedMS=100,
+                                    timings=dict(prompt_n=4, cache_n=0, predicted_n=3)) for _ in range(2)])
+        rows = [run(False), run(True)]
+        result = summarize(rows, 1, 2)
+        self.assertEqual(result["paired"]["totalMS"]["savedMS"], [8])
+        self.assertEqual(result["prefetch"]["gpuOverlapMS"], [5])
+        self.assertEqual(result["prefetch"]["gpuOverlapPages"], 1)
+        for bad in (rows[::-1], rows[:1], [rows[0], dict(rows[1], deliveredMS=[109, 201])]):
+            with self.assertRaises(ValueError):
+                summarize(bad, 1, 2)
+        for change in [dict(bodySHA256="f"*64), dict(bytes=101), dict(gpuOverlapMS=8),
+                       dict(overlapMS=10), dict(waitMS=-1), dict(prepareMS=0)]:
+            candidate = run(True)
+            candidate["samples"][1].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize([rows[0], candidate], 1, 2)
+        rows[1]["pages"][0]["timings"]["predicted_n"] += 1
+        self.assertNotIn("paired", summarize(rows, 1, 2))
+
     def test_cpu_placement_work_and_thread_time(self):
         def trial(name):
             placement = dict(layers=52, cpuLayers=[0] if name == "firstLayer" else [], gpuOutput=True,
