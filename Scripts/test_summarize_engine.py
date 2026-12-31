@@ -17,6 +17,23 @@ class SummaryTests(unittest.TestCase):
                     row["baselineStable"] = True
                 self.rows.append(row)
 
+    def test_repack_requires_normal_balanced_identical_work(self):
+        def sample(i, packed):
+            return dict(round=i, packed=packed, audit=False, sameOutput=[True]*2,
+                        bodySHA256=["a"*64, "b"*64], pressureWarning=False, pairedDecodes=[3],
+                        peakRSSBytes=100, pairImageMS=[5], loadMS=5, packMS=int(packed),
+                        deliveredMS=[7, 10-int(packed)], pages=[dict(accepted=True,
+                        timings=dict(prompt_n=7, cache_n=0, predicted_n=4, prompt_ms=2, predicted_ms=4))]*2)
+        rows = [sample(1, False), sample(1, True), sample(2, True), sample(2, False)]
+        result = summarize(rows, 2, 2)
+        self.assertEqual(result["paired"]["totalMS"]["medianSavedPercent"], 10)
+        for change in (dict(packed=True), dict(audit=True), dict(singleCalls=[1]),
+                       dict(bodySHA256=["b"*64, "a"*64]), dict(deliveredMS=[7, 6])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize(rows[:3] + [dict(rows[3], **change)], 2, 2)
+        for change in (dict(pairedDecodes=[2]), dict(sameOutput=[True, False])):
+            self.assertNotIn("paired", summarize(rows[:3] + [dict(rows[3], **change)], 2, 2))
+
     def test_preparation_requires_real_timing_and_identical_payloads(self):
         def run(ahead):
             samples = [dict(bodySHA256=str(i)*64, bytes=100, waitMS=8, prepareMS=7,

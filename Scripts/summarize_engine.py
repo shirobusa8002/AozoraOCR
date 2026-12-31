@@ -110,6 +110,56 @@ def page_quality(measurements):
                 failedChecks=dict(counts), illustrationDifferences=dict(illustrations))
 
 
+def summarize_repack(rows, rounds, pages):
+    require(1 <= rounds <= 100 and len(rows) == 2*rounds and pages in (2, 6))
+    hashes = rows[0]["bodySHA256"]
+    require(len(set(hashes)) == len(hashes) == pages)
+    require(all(re.fullmatch("[a-f0-9]{64}", h) for h in hashes))
+    work = []
+    equivalent = accurate = True
+    for i, row in enumerate(rows):
+        require(row["round"] == i//2 + 1 and row["packed"] is (i % 4 in (1, 2)))
+        require(row["bodySHA256"] == hashes and row["audit"] is False)
+        require("mmaCalls" not in row and "singleCalls" not in row)
+        require(len(row["deliveredMS"]) == len(row["pages"]) == len(row["sameOutput"]) == pages)
+        require(all(type(x) is bool for x in row["sameOutput"]))
+        require(i or all(row["sameOutput"]))
+        equivalent &= all(row["sameOutput"])
+        require(len(row["pairedDecodes"]) == len(row["pairImageMS"]) == pages//2)
+        require(all(type(n) is int and n > 0 for n in row["pairedDecodes"]))
+        require(type(row["pressureWarning"]) is bool)
+        require(row["deliveredMS"] == sorted(row["deliveredMS"]))
+        require(positive(row["loadMS"]) > row["packMS"])
+        require(row["packMS"] > 0 if row["packed"] else row["packMS"] == 0)
+        for ms in row["pairImageMS"] + row["deliveredMS"] + [row["peakRSSBytes"]]:
+            positive(ms)
+        for page in row["pages"]:
+            require(type(page["accepted"]) is bool and "metal" not in page)
+            accurate &= page["accepted"]
+            positive(page["timings"]["prompt_ms"])
+            positive(page["timings"]["predicted_ms"])
+        tokens = tuple(p["timings"][k] for p in row["pages"] for k in ("prompt_n", "cache_n", "predicted_n"))
+        require(all(type(n) is int and n >= 0 for n in tokens))
+        work.append((tokens, tuple(row["pairedDecodes"])))
+    summary = dict(mode="compare-repack", equivalent=equivalent, accurate=accurate,
+                   sameWork=len(set(work)) == 1, rounds=rounds, pages=pages)
+    for packed, name in enumerate(("stock", "packed")):
+        runs = [r for r in rows if r["packed"] == packed]
+        metrics = {k: [r[k] for r in runs] for k in ("loadMS", "packMS", "peakRSSBytes", "pressureWarning")}
+        metrics["imageMS"] = [sum(r["pairImageMS"]) for r in runs]
+        metrics["totalMS"] = [r["deliveredMS"][-1] for r in runs]
+        metrics["includingLoadMS"] = [r["loadMS"] + r["deliveredMS"][-1] for r in runs]
+        for i in range(pages):
+            metrics[f"delivery{i+1}MS"] = [r["deliveredMS"][i] for r in runs]
+            for key in ("prompt_ms", "predicted_ms"):
+                metrics[f"{key}_{i+1}MS"] = [r["pages"][i]["timings"][key] for r in runs]
+        summary[name] = metrics
+    if equivalent and summary["sameWork"]:
+        summary["paired"] = {k: paired_stats(values, summary["packed"][k])
+                             for k, values in summary["stock"].items() if k.endswith("MS") and k != "packMS"}
+    return summary
+
+
 def summarize_pairs(rows, rounds):
     require(len(rows) == rounds)
     fixed = "fixedFirst" in rows[0]
@@ -442,6 +492,8 @@ def summarize(rows, rounds, pages):
     if rows and "profile" in rows[0]:
         require(len(rows) == rounds == 1 and pages == 2)
         return summarize_pair_profile(rows[0])
+    if rows and "packed" in rows[0]:
+        return summarize_repack(rows, rounds, pages)
     if rows and "schedule" in rows[0]:
         require(1 <= rounds <= 100 and pages == 6)
         return summarize_book(rows, rounds)
