@@ -338,6 +338,11 @@ class SummaryTests(unittest.TestCase):
         aa_summary = summarize([aa, second], 2, 2)
         self.assertEqual(aa_summary["mode"], "compare-aa")
         self.assertTrue(aa_summary["sameWork"])
+        swapped = dict(second, stock=aa["fixed"], fixed=aa["stock"])
+        differences = summarize([aa, swapped], 2, 2)["paired"]["totalMS"]
+        self.assertEqual(differences["medianSavedMS"], 0)
+        self.assertEqual(differences["medianAbsolutePercent"], 22.5)
+        self.assertEqual(differences["medianAfterFirstRoundPercent"], -25)
         for key in ("generation1MS", "generation2MS", "loadMS"):
             self.assertEqual(aa_summary["paired"][key]["savedMS"], [0, 0])
         self.assertNotIn("paired", summarize([dict(aa, fixedDecodes=6)], 1, 2))

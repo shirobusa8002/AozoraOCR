@@ -177,11 +177,16 @@ def summarize_pairs(rows, rounds):
         summary["sameWork"] = len(set(work)) == 1
         if not summary["sameWork"]:
             return summary
-    # Cache reuse differs between one and two slots. Report end-to-end times
-    # only, without attributing differences to individual GPU operations.
+    # The serial comparison has different cache reuse. Keep its metrics end-to-end.
     if equivalent:
         summary["paired"] = {key: paired_stats(summary[control][key], summary[candidate][key])
                              for key in metrics}
+        if aa:
+            for stats in summary["paired"].values():
+                stats["medianSavedMS"] = statistics.median(stats["savedMS"])
+                stats["medianAbsolutePercent"] = statistics.median(map(abs, stats["savedPercent"]))
+                if rounds > 1:
+                    stats["medianAfterFirstRoundPercent"] = statistics.median(stats["savedPercent"][1:])
     return summary
 
 
