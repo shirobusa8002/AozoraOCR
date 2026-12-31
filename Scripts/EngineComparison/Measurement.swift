@@ -97,6 +97,8 @@ struct Reply: Decodable {
     var gpuWindows: [[Double]]?
     var cpuMS: Double?
     var fixedCalls: Int?
+    var packMS, pairImageMS: Double?
+    var packMMA, packSingle: Int?
     var pairedDecodes: Int?
     var pairProfile: PairProfile?
     var pageIndex: Int?

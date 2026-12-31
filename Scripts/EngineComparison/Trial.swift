@@ -237,3 +237,62 @@ struct CPUTrial: Encodable {
         return !equivalent ? 1 : accurate ? 0 : 3
     }
 }
+
+// Compare equal two-slot schedules. Each line is durable before launching
+// another worker. Aggregate image time only after both requests complete.
+struct PackTrial: Encodable {
+    let round: Int
+    let packed, audit: Bool
+    let loadMS, packMS: Double
+    let deliveredMS, pairImageMS: [Double]
+    let peakRSSBytes: Int
+    let pressureWarning: Bool
+    let pairedDecodes: [Int]
+    let mmaCalls, singleCalls: [Int]?
+    let bodySHA256: [String]
+    let sameOutput: [Bool]
+    let pages: [Measurement]
+
+    static func run(_ engines: Backends, inputs: [FrozenPage], rounds: Int, audit: Bool,
+                    encoder: JSONEncoder) throws -> Int32 {
+        guard !audit || rounds == 1 else { throw OCRClientError.invalidResponse }
+        var initial: [Reply]?
+        var equivalent = true, accurate = true
+        for round in 1...rounds {
+            let modes: [WorkerMode] = audit ? [.packAudit] :
+                (round.isMultiple(of: 2) ? [.packed, .packControl] : [.packControl, .packed])
+            for mode in modes {
+                let warning = DispatchSemaphore(value: 0)
+                let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
+                pressure.setEventHandler { warning.signal() }
+                pressure.resume()
+                defer { pressure.cancel() }
+                let run = try engines.direct(inputs, mode: mode)
+                let packed = mode != .packControl
+                let ends = run.replies.filter { $0.pairedDecodes != nil }
+                let mma = ends.compactMap(\.packMMA), single = ends.compactMap(\.packSingle)
+                guard let ms = ends.first?.packMS, packed ? ms > 0 : ms == 0,
+                      let rss = ends.last?.peak_rss_bytes, rss > 0,
+                      ends.count * 2 == inputs.count,
+                      ends.allSatisfy({ $0.packMS == ms && ($0.pairImageMS ?? 0) > 0 }),
+                      audit ? (mma.count == ends.count && single.count == ends.count) :
+                        (mma.isEmpty && single.isEmpty) else { throw OCRClientError.invalidResponse }
+                if initial == nil { initial = run.replies }
+                let matches = zip(initial!, run.replies).map { $0.matches($1) && $0.timings.predicted_n == $1.timings.predicted_n }
+                let report = Self(round: round, packed: packed, audit: audit, loadMS: run.loadMS, packMS: ms,
+                    deliveredMS: run.deliveredMS, pairImageMS: ends.compactMap(\.pairImageMS), peakRSSBytes: rss,
+                    pressureWarning: warning.wait(timeout: .now()) == .success,
+                    pairedDecodes: ends.compactMap(\.pairedDecodes), mmaCalls: audit ? mma : nil,
+                    singleCalls: audit ? single : nil, bodySHA256: inputs.map(\.digest), sameOutput: matches,
+                    pages: zip(run.replies, inputs).map { Measurement($0, fixture: $1.fixture) })
+                try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data([10]))
+                if audit && (mma != report.pairedDecodes.map({ $0*56 }) || !single.contains(where: { $0 > 0 })) {
+                    throw MetalSampleError.unexpectedOrIncomplete
+                }
+                equivalent = equivalent && !matches.contains(false)
+                accurate = accurate && report.pages.allSatisfy(\.accepted)
+            }
+        }
+        return !equivalent ? 1 : accurate ? 0 : 3
+    }
+}

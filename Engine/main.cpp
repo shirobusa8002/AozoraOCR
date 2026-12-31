@@ -151,7 +151,11 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
                 auto * w = model->get_tensor(name.c_str());
                 if (!w || w->type != GGML_TYPE_IQ3_S || w->ne[0] != 6656 || w->ne[1] != 19968 ||
                     w->ne[2] != 1 || w->ne[3] != 1 || !ggml_is_contiguous(w) ||
-                    !w->buffer || !ggml_backend_buffer_is_host(w->buffer)) { continue; }
+                    !w->buffer || !w->data) { continue; }
+                // b13743 marks even its shared and mapped Metal buffers as
+                // non-host. Both expose data via newBufferWithBytesNoCopy.
+                const std::string storage = ggml_backend_buffer_name(w->buffer);
+                if (storage != "MTL0_Mapped" && storage != "MTL0") { continue; }
                 if (!aozora_pack_weight(w->data)) { break; }
                 ++count;
             }
@@ -169,6 +173,7 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
         const bool prepare_trial = std::getenv("AOZORA_PREPARE_TRIAL") != nullptr;
         const bool cpu_trial = std::getenv("AOZORA_CPU_TRIAL") != nullptr;
         if (cpu_trial) { ready["placement"] = placement(context.get_llama_context()); }
+        if (trial) { ready["packReady"] = ocr_profile::pack_ready; }
         if (grouped) { ready["groupProtocol"] = 1; }
         std::cout << ready.dump() << std::endl;
         int page = 0;

@@ -9,16 +9,17 @@ struct ComparisonRun {
 }
 
 enum WorkerMode {
-    case standard, profile, rows2, rows2XXS, pair, pairs, firstThenPairs, profilePair, fixedPair
+    case standard, profile, rows2, rows2XXS, pair, pairs, firstThenPairs, profilePair, fixedPair, packControl, packed, packAudit
 
     var singlePair: Bool { self == .pair || self == .profilePair || self == .fixedPair }
-    var grouped: Bool { self == .pairs || self == .firstThenPairs }
+    var packTrial: Bool { self == .packControl || self == .packed || self == .packAudit }
+    var grouped: Bool { packTrial || self == .pairs || self == .firstThenPairs }
 
     func groups(_ count: Int) -> [Range<Int>] {
         var result = [Range<Int>]()
         var i = 0
         while i < count {
-            let two = singlePair || self == .pairs || (self == .firstThenPairs && i > 0)
+            let two = packTrial || singlePair || self == .pairs || (self == .firstThenPairs && i > 0)
             let end = min(i + (two ? 2 : 1), count)
             result.append(i..<end)
             i = end
@@ -71,7 +72,7 @@ struct Backends {
                 preparation: PreparationTrial? = nil,
                 onDelivery: (Int, Reply) throws -> Void = { _, _ in }) throws -> ComparisonRun {
         guard !mode.singlePair || pages.count == 2 else { throw OCRClientError.invalidResponse }
-        struct Ready: Decodable { let revision: String; let groupProtocol: Int?; let placement: CPUPlacement? }
+        struct Ready: Decodable { let revision: String; let groupProtocol: Int?; let packReady: Bool?; let placement: CPUPlacement? }
         let urls = try configuration.resolve()
         let process = Process()
         let input = Pipe(), output = Pipe()
@@ -96,6 +97,11 @@ struct Backends {
         case .fixedPair: process.environment?["AOZORA_PAGE_PAIR"] = "fixed"
         case .pair: process.environment?["AOZORA_PAGE_PAIR"] = "1"
         case .profilePair: process.environment?["AOZORA_PAGE_PAIR"] = "profile"
+        case .packControl, .packed, .packAudit:
+            process.environment?["AOZORA_PAGE_PAIR"] = "groups"
+            process.environment?["AOZORA_PACK_TRIAL"] = "1"
+            if mode != .packControl { process.environment?["AOZORA_PACK"] = "1" }
+            if mode == .packAudit { process.environment?["AOZORA_PACK_AUDIT"] = "1" }
         case .pairs, .firstThenPairs: process.environment?["AOZORA_PAGE_PAIR"] = "groups"
         }
         process.standardInput = input
@@ -139,6 +145,7 @@ struct Backends {
             }
         }
         let ready = try withDeadline { try receive(Ready.self) }
+        guard ready.packReady == (mode.packTrial ? mode != .packControl : nil) else { throw MetalSampleError.unexpectedOrIncomplete }
         guard ready.revision == manifest.commit, ready.groupProtocol == (mode.grouped ? 1 : nil)
         else { throw OCRClientError.invalidResponse }
         if let cpu {
