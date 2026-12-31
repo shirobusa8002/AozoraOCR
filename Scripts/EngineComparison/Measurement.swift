@@ -94,6 +94,7 @@ struct Reply: Decodable {
     var metal: MetalSample?
     var iq3Rows2Calls: Int?
     var iq3XXSRows2Calls: Int?
+    var cpuMS: Double?
     var fixedCalls: Int?
     var pairedDecodes: Int?
     var pairProfile: PairProfile?

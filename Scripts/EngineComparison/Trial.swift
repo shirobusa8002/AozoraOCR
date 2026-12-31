@@ -161,3 +161,81 @@ struct FixedTrial: Encodable {
         return !equivalent ? 1 : accurate ? 0 : 3
     }
 }
+
+// Vary one placement at a time. The model has 52 transformer blocks plus output.
+enum CPUVariant: String, CaseIterable, Codable {
+    case stock, firstLayer, projector
+
+    static func order(_ round: Int) -> [Self] {
+        let modes = allCases
+        let start = (round - 1) % modes.count
+        return Array(modes[start...] + modes[..<start])
+    }
+
+    func arguments(_ base: [String]) throws -> [String] {
+        var args = base
+        guard let i = args.firstIndex(of: "--n-gpu-layers"), i+1 < args.count,
+              args[i+1] == "99", !args.contains("--no-mmproj-offload") else {
+            throw OCRClientError.invalidResponse
+        }
+        if self == .firstLayer { args[i+1] = "52" }
+        if self == .projector { args.append("--no-mmproj-offload") }
+        return args
+    }
+}
+
+struct CPUPlacement: Codable {
+    let layers: Int
+    let cpuLayers: [Int]
+    let gpuOutput, gpuProjector: Bool
+    let threads, batchThreads: Int
+
+    func matches(_ variant: CPUVariant) -> Bool {
+        layers == 52 && cpuLayers == (variant == .firstLayer ? [0] : []) &&
+        gpuOutput && gpuProjector == (variant != .projector) && threads > 0 && batchThreads > 0
+    }
+}
+
+struct CPUTrial: Encodable {
+    struct Result: Encodable {
+        let variant: CPUVariant
+        let placement: CPUPlacement
+        let loadMS: Double
+        let cpuMS: [Double]
+        let pages: [Measurement]
+        let sameOutput: [Bool]
+    }
+    let round: Int
+    let bodySHA256: [String]
+    let baselineStable: [Bool]
+    let runs: [Result]
+
+    static func run(_ engines: Backends, inputs: [FrozenPage], rounds: Int, encoder: JSONEncoder) throws -> Int32 {
+        var reference: [Reply]?
+        var equivalent = true, accurate = true
+        for round in 1...rounds {
+            let order = CPUVariant.order(round)
+            var trials = [CPUVariant: ComparisonRun]()
+            for variant in order {
+                trials[variant] = try engines.direct(inputs, cpu: variant)
+            }
+            guard let stock = trials[.stock]?.replies else { throw OCRClientError.invalidResponse }
+            let baseline = reference ?? stock
+            reference = baseline
+            let stable = zip(baseline, stock).map { $0.matches($1) }
+            let runs = try order.map { variant -> Result in
+                guard let trial = trials[variant], let placement = trial.placement,
+                      trial.replies.count == inputs.count else { throw OCRClientError.invalidResponse }
+                return Result(variant: variant, placement: placement, loadMS: trial.loadMS,
+                    cpuMS: trial.replies.compactMap(\.cpuMS),
+                    pages: zip(trial.replies, inputs).map { Measurement($0, fixture: $1.fixture) },
+                    sameOutput: zip(stock, trial.replies).map { $0.matches($1) })
+            }
+            equivalent = equivalent && !stable.contains(false) && runs.allSatisfy { !$0.sameOutput.contains(false) }
+            accurate = accurate && runs.allSatisfy { $0.pages.allSatisfy(\.accepted) }
+            let report = Self(round: round, bodySHA256: inputs.map(\.digest), baselineStable: stable, runs: runs)
+            try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data([10]))
+        }
+        return !equivalent ? 1 : accurate ? 0 : 3
+    }
+}

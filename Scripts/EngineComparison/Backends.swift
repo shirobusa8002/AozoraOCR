@@ -4,6 +4,7 @@ import Foundation
 struct ComparisonRun {
     let loadMS: Double
     let replies: [Reply]
+    var placement: CPUPlacement?
     var deliveredMS: [Double] = []
 }
 
@@ -66,10 +67,10 @@ struct Backends {
         }
     }
 
-    func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard,
+    func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard, cpu: CPUVariant? = nil,
                 onDelivery: (Int, Reply) throws -> Void = { _, _ in }) throws -> ComparisonRun {
         guard !mode.singlePair || pages.count == 2 else { throw OCRClientError.invalidResponse }
-        struct Ready: Decodable { let revision: String; let groupProtocol: Int? }
+        struct Ready: Decodable { let revision: String; let groupProtocol: Int?; let placement: CPUPlacement? }
         let urls = try configuration.resolve()
         let process = Process()
         let input = Pipe(), output = Pipe()
@@ -77,6 +78,11 @@ struct Backends {
         process.arguments = try LocalInferenceEngine.launchArguments(model: urls.model, projector: urls.projector,
                                                                      manifest: manifest, port: nil)
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+        if let cpu {
+            guard mode == .standard else { throw OCRClientError.invalidResponse }
+            process.arguments = try cpu.arguments(process.arguments ?? [])
+            process.environment?["AOZORA_CPU_TRIAL"] = "1"
+        }
         switch mode {
         case .standard: break
         case .profile: process.environment?["AOZORA_PROFILE_METAL"] = "1"
@@ -127,6 +133,9 @@ struct Backends {
         let ready = try withDeadline { try receive(Ready.self) }
         guard ready.revision == manifest.commit, ready.groupProtocol == (mode.grouped ? 1 : nil)
         else { throw OCRClientError.invalidResponse }
+        if let cpu {
+            guard ready.placement?.matches(cpu) == true else { throw OCRClientError.invalidResponse }
+        }
         let loadMS = elapsedMS(since: start)
         var replies = [Reply]()
         var deliveries = [Double]()
@@ -146,6 +155,7 @@ struct Backends {
                 var reply = try withDeadline { try receive(Reply.self) }
                 reply.roundTripMS = elapsedMS(since: start)
                 deliveries.append(elapsedMS(since: runStart))
+                if cpu != nil && (reply.cpuMS ?? 0) <= 0 { throw OCRClientError.invalidResponse }
                 try mode.validate(reply)
                 guard reply.pageIndex == (mode.grouped ? index : nil) else { throw OCRClientError.invalidResponse }
                 if group.count == 2 && index == group.last {
@@ -165,7 +175,7 @@ struct Backends {
         try input.fileHandleForWriting.close()
         withDeadline { process.waitUntilExit() }
         guard process.terminationStatus == 0 else { throw OCRClientError.invalidResponse }
-        return ComparisonRun(loadMS: loadMS, replies: replies, deliveredMS: deliveries)
+        return ComparisonRun(loadMS: loadMS, replies: replies, placement: ready.placement, deliveredMS: deliveries)
     }
 }
 
