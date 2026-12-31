@@ -500,3 +500,35 @@ python3 -B Scripts/summarize_engine.py .build/aa.jsonl --rounds 4 --pages 2
 既存の固定形状比較と同じログ形式で、`experiment=compare-aa` のときだけ `stock` がA、`fixed` がBを表す。どちらも通常の2スロットで `fixedCalls` は0。奇数周はAB、偶数周はBA。各回プロセスを起動し、診断・再試行なしで同じ本文を送る。初回の起動時間を含む値は `includingLoadMS`、モデル読み込み後の2ページ完了は `totalMS`。2回目以降もプロセス間でモデルは共有しない。OSのファイルキャッシュは制御しない。
 
 `generation1MS` と `generation2MS` は各スロットの生成時間で、一部重なる。入力・キャッシュ・生成トークン数や同時生成回数が異なると `sameWork=false` になり、周別の速度差を集計しない。最終JSON・終了理由の一致と正解判定は別に確認する。
+
+### 実GGUFの配置と2スロットOCRの比較
+
+Apple Siliconで専用ワーカーと比較CLIを再ビルドする。`model` はアプリで使うMuse Glimmer UD-IQ2_MのGGUFのパス。元ファイルは読み取り専用。単体試験は独立に実行する。
+
+```sh
+Scripts/benchmark_iq3.sh --iq3-s-index "$model" > .build/index.csv
+Scripts/benchmark_iq3.sh --iq3-s-repack "$model" > .build/repack.csv
+for r in 1 2 3; do
+    Scripts/benchmark_iq3.sh --iq3-s-metal "$model" > ".build/layouts$r.csv" || break
+done
+```
+
+インデックスは型・形状・用途と個数を検査する。変換は標準コピー、フィールド別、4行単位からの復元を全バイト照合する。Metal試験は全行列で1入力と2入力を分け、各行列につき予熱後に6順列を測る。`order` の0、1、2は標準、フィールド別、4行単位。全ビット一致で終了コード0、不一致1、測定失敗や出力の不安定性は2。1または2の試行は速度比較に使わない。
+
+合成2ページで対象関数の使用を検査する。計数は診断だけで行う。MMAは同時生成1回につき56回、単一用は残りのページを生成するときに呼ばれる。変換が完了しなければ比較CLIは停止する。
+
+```sh
+cli=.build/ocr-engine/compare-engine
+worker=.build/ocr-engine/arm64/aozora-engine
+runtime=.build/inference/runtime
+corpus=.build/ocr-engine/corpus
+"$cli" "$worker" "$runtime" "$corpus" 1 --check-repack > .build/pack-check.jsonl
+"$cli" "$worker" "$runtime" "$corpus" 4 --compare-repack > .build/pack4.jsonl
+python3 -B Scripts/summarize_engine.py .build/pack4.jsonl --rounds 4 --pages 2
+```
+
+診断では候補だけを起動し、正解を照合する。比較では奇数周に標準を先に、偶数周に候補を先にする。1条件につき1行を記録する。合成6ページの正解照合には拡張版の原稿を指定し、2ページずつ同じプロセスで処理する。診断・比較とも正解不合格なら出力一致時の終了コードは3。診断の自己比較は実装間の一致を示さない。
+
+- `loadMS` はプロセス起動から準備完了までで、変換 `packMS` を含む。`deliveredMS` は準備完了後から原稿順の各ページ受信まで。`pairImageMS` は2ページごとの画像エンコード時間の合計。入力評価と生成の各スロット時間は重なり得る。
+- `pressureWarning` はCLIが試行中に受け取ったメモリ圧迫の警告または重大通知の有無。通知がなくても圧迫がなかったとは断定できない。`peakRSSBytes` はワーカーの最大RSS。
+- `sameOutput` は初回標準との最終JSON・終了理由・生成数の一致。集計は実行順と本文ハッシュを検査し、処理量または出力に差がある場合は速度差を出さない。別のCLI起動の結果は混ぜない。
