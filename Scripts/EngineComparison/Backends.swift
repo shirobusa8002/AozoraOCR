@@ -68,6 +68,7 @@ struct Backends {
     }
 
     func direct(_ pages: [FrozenPage], mode: WorkerMode = .standard, cpu: CPUVariant? = nil,
+                preparation: PreparationTrial? = nil,
                 onDelivery: (Int, Reply) throws -> Void = { _, _ in }) throws -> ComparisonRun {
         guard !mode.singlePair || pages.count == 2 else { throw OCRClientError.invalidResponse }
         struct Ready: Decodable { let revision: String; let groupProtocol: Int?; let placement: CPUPlacement? }
@@ -82,6 +83,10 @@ struct Backends {
             guard mode == .standard else { throw OCRClientError.invalidResponse }
             process.arguments = try cpu.arguments(process.arguments ?? [])
             process.environment?["AOZORA_CPU_TRIAL"] = "1"
+        }
+        if preparation != nil {
+            guard mode == .standard, cpu == nil, pages.isEmpty else { throw OCRClientError.invalidResponse }
+            process.environment?["AOZORA_PREPARE_TRIAL"] = "1"
         }
         switch mode {
         case .standard: break
@@ -143,21 +148,24 @@ struct Backends {
         var replies = [Reply]()
         var deliveries = [Double]()
         let runStart = ContinuousClock.now
-        for group in mode.groups(pages.count) {
+        for group in mode.groups(preparation?.pages.count ?? pages.count) {
+            let body = try preparation?.body(group.lowerBound)
             let start = ContinuousClock.now
             try withDeadline {
                 if mode.grouped {
                     try input.fileHandleForWriting.write(contentsOf: Data("\(group.count)\n".utf8))
                 }
-                for request in pages[group] {
-                    try input.fileHandleForWriting.write(contentsOf: request.body)
+                for index in group {
+                    try input.fileHandleForWriting.write(contentsOf: body ?? pages[index].body)
                     try input.fileHandleForWriting.write(contentsOf: Data([10]))
                 }
             }
+            preparation?.sent(group.lowerBound)
             for index in group {
                 var reply = try withDeadline { try receive(Reply.self) }
                 reply.roundTripMS = elapsedMS(since: start)
                 deliveries.append(elapsedMS(since: runStart))
+                try preparation?.received(reply)
                 if cpu != nil && (reply.cpuMS ?? 0) <= 0 { throw OCRClientError.invalidResponse }
                 try mode.validate(reply)
                 guard reply.pageIndex == (mode.grouped ? index : nil) else { throw OCRClientError.invalidResponse }

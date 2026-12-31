@@ -36,6 +36,7 @@ struct Compare {
                 exit(2)
             }
         }
+        let prefetch = arguments.count == 6 && arguments[5] == "--compare-prefetch"
         let includeProjector = arguments.count == 6 && arguments[5] == "--compare-cpu-all"
         let cpu = includeProjector || (arguments.count == 6 && arguments[5] == "--compare-cpu")
         let fixed = arguments.count == 6 && arguments[5] == "--compare-fixed-s"
@@ -44,14 +45,14 @@ struct Compare {
         let audit = arguments.count == 5 && arguments[4] == "--audit-synthetic"
         let profilePair = arguments.count == 5 && arguments[4] == "--profile-pair"
         guard (5...6).contains(arguments.count),
-              let experiment = Experiment(rawValue: arguments.count == 6 && !pair && !book && !cpu ? arguments[5] : ""),
-              arguments.count == 5 || pair || book || cpu || experiment != .standard,
+              let experiment = Experiment(rawValue: arguments.count == 6 && !pair && !book && !cpu && !prefetch ? arguments[5] : ""),
+              arguments.count == 5 || pair || book || cpu || prefetch || experiment != .standard,
               let rounds = (audit || profilePair) ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-cpu | --compare-cpu-all | --compare-pair | --compare-fixed-s | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-prefetch | --compare-cpu | --compare-cpu-all | --compare-pair | --compare-fixed-s | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
-        if cpu || pair || book || profilePair || experiment != .standard {
+        if prefetch || cpu || pair || book || profilePair || experiment != .standard {
             FileHandle.standardError.write(Data("Metal experiments require an arm64 worker and CLI.\n".utf8))
             exit(2)
         }
@@ -72,10 +73,14 @@ struct Compare {
                 FileHandle.standardError.write(Data("Use --extended-comparison to generate the six synthetic pages.\n".utf8))
                 exit(2)
             }
-            let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
-            if (pair || profilePair) && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
+            if prefetch {
+                exit(try PreparationTrial.run(engines, fixtures: corpus.fixtures, directory: directory,
+                                              rounds: rounds, encoder: encoder))
+            }
+            let pages = try corpus.fixtures.map { try FrozenPage(fixture: $0, directory: directory, settings: settings) }
+            if (pair || profilePair) && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
             if cpu { exit(try CPUTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder, includeProjector: includeProjector)) }
             if profilePair {
                 struct Report: Encodable {
