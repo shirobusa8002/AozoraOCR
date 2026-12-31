@@ -293,6 +293,7 @@ def summarize_cpu(rows, rounds, pages):
             summary["accurate"] &= p["accepted"]
             for key in ("predicted_n", "prompt_n", "cache_n"):
                 require(type(p["timings"][key]) is int and p["timings"][key] >= 0)
+            require(p["timings"]["predicted_n"] > 0)
         by_mode[name].append(run)
 
     for name, runs in by_mode.items():
@@ -306,14 +307,26 @@ def summarize_cpu(rows, rounds, pages):
             imageMS=[sum(positive(p["imageEncodeMS"]) for p in r["pages"]) for r in runs],
             generationMS=[sum(positive(p["timings"]["predicted_ms"]) for p in r["pages"]) for r in runs],
             tokens=[[p["timings"]["predicted_n"] for p in r["pages"]] for r in runs],
+            generationMSPerToken=[sum(p["timings"]["predicted_ms"] for p in r["pages"]) /
+                                  sum(p["timings"]["predicted_n"] for p in r["pages"]) for r in runs],
+            pageMS=[[p["elapsedMS"] for p in r["pages"]] for r in runs],
             qualityByPage=[page_quality([r["pages"][j] for r in runs]) for j in range(pages)])
+    # Identical final text can mask a different amount of internal generation.
+    # Preserve comparable pages without inferring a whole-run speedup.
+    def workload(p):
+        return tuple(p["timings"][k] for k in ("prompt_n", "cache_n", "predicted_n"))
+
     summary["paired"] = {}
+    summary["matchedPages"] = {}
     for name in names[1:]:
-        def workload(run):
-            return [(p["timings"]["prompt_n"], p["timings"]["cache_n"], p["timings"]["predicted_n"])
-                    for p in run["pages"]]
-        if all(all(a["sameOutput"]) and all(b["sameOutput"]) and workload(a) == workload(b)
-                for a, b in zip(by_mode["stock"], by_mode[name])):
+        matched = {}
+        for j in range(pages):
+            if all(a["sameOutput"][j] and b["sameOutput"][j] and workload(a["pages"][j]) == workload(b["pages"][j])
+                   for a, b in zip(by_mode["stock"], by_mode[name])):
+                matched[str(j+1)] = paired_stats([r["pages"][j]["elapsedMS"] for r in by_mode["stock"]],
+                                                 [r["pages"][j]["elapsedMS"] for r in by_mode[name]])
+        summary["matchedPages"][name] = matched
+        if len(matched) == pages:
             summary["paired"][name] = {
                 key: paired_stats(summary["stock"][key], summary[name][key])
                 for key in ("roundMS", "includingLoadMS", "cpuMS", "imageMS", "generationMS")}

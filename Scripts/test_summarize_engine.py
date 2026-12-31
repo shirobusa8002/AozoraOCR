@@ -30,6 +30,8 @@ class SummaryTests(unittest.TestCase):
         result = summarize(runs, 1, 1)
         self.assertTrue(result["equivalent"] and not result["accurate"])
         self.assertEqual(result["stock"]["meanCores"], [1.5])
+        self.assertEqual(result["stock"]["generationMSPerToken"], [80/12])
+        self.assertIn("1", result["matchedPages"]["firstLayer"])
         self.assertEqual(result["paired"]["firstLayer"]["roundMS"]["medianSavedPercent"], -20)
         for change in [dict(cpuMS=[]), dict(cpuMS=[0]), dict(placement=runs[0]["placement"]),
                        dict(placement=dict(runs[1]["placement"], threads=1))]:
@@ -44,6 +46,7 @@ class SummaryTests(unittest.TestCase):
                 summarize(bad, 2, 1)
         runs[1]["pages"][0]["timings"]["predicted_n"] += 1
         self.assertEqual(list(summarize(runs, 1, 1)["paired"]), ["projector"])
+        self.assertFalse(summarize(runs, 1, 1)["matchedPages"]["firstLayer"])
         runs[2]["sameOutput"] = [False]
         result = summarize(runs, 1, 1)
         self.assertFalse(result["equivalent"] or result["paired"])
