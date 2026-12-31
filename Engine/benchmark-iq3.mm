@@ -18,6 +18,7 @@
 
 #define GGML_COMMON_DECL_CPP
 #include "ggml-common.h"
+#include "iq3-tensors.h"
 #include "ggml-metal/ggml-metal-impl.h"
 
 static_assert(N_R0_IQ3_S == 4 && N_SG_IQ3_S == 2 && QK_K == 256, "Recheck b13743 launch layout");
@@ -477,6 +478,15 @@ static bool compare_fixed(id<MTLDevice> dev, id<MTLCommandQueue> queue, id<MTLLi
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
+            if (argc == 4 && !std::strcmp(argv[2], "--iq3-s-index")) {
+                std::unique_ptr<FILE, decltype(&fclose)> file(std::fopen(argv[3], "rb"), fclose);
+                auto tensors = iq3::targets(file.get());
+                std::puts("name,type,columns,rows,bytes");
+                for (const auto & t : tensors) {
+                    std::printf("%s,IQ3_S,%d,%d,%zu\n", t.name.c_str(), t.columns, t.rows, t.bytes);
+                }
+                return 0;
+            }
             const bool xxs = argc == 3 && std::strcmp(argv[2], "--iq3-xxs") == 0;
             const bool paired = argc == 3 && std::strcmp(argv[2], "--pair") == 0;
             const bool mma = argc == 3 && std::strcmp(argv[2], "--pair-mma") == 0;
@@ -484,7 +494,7 @@ int main(int argc, char ** argv) {
             const bool tilesS = argc == 3 && std::strcmp(argv[2], "--mma-tiles-s") == 0;
             const bool fixed = argc == 3 && std::strcmp(argv[2], "--mma-fixed-s") == 0;
             if (argc != 2 && !xxs && !paired && !mma && !tiles && !tilesS && !fixed) {
-                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s]");
+                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s | --iq3-s-index GGUF]");
             }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();

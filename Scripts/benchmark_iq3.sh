@@ -8,5 +8,6 @@ if [[ "$(uname -m)" != arm64 || ! -f "$shader" ]]; then
     exit 2
 fi
 xcrun clang++ -O2 -std=c++17 -fobjc-arc -Wall -Wextra -I"$build/_deps/llama-src/ggml/src" \
-    Engine/benchmark-iq3.mm -framework Metal -framework Foundation -o "$build/benchmark-iq3"
+    -I"$build/_deps/llama-src/ggml/include" Engine/benchmark-iq3.mm \
+    "$build/_deps/llama-build/ggml/src/libggml-base.a" -framework Metal -framework Foundation -o "$build/benchmark-iq3"
 exec "$build/benchmark-iq3" "$shader" "$@"
