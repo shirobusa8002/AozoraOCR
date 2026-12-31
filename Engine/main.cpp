@@ -7,6 +7,7 @@
 #include "profile.h"
 #include "llama-model.h"
 #include "metal-profile.h"
+#include "repack-worker.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -138,6 +139,27 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
         std::cerr << "Expected 8192 tokens per OCR slot" << std::endl;
         return 3;
     }
+    const bool trial = std::getenv("AOZORA_PACK_TRIAL") != nullptr;
+    const auto pack_start = Clock::now();
+#ifdef AOZORA_PACK_METAL
+    if (trial && ocr_profile::packing()) {
+        const auto * model = llama_get_model(context.get_llama_context());
+        int count = 0;
+        for (int i = 0; i < llama_model_n_layer(model); ++i) {
+            for (auto role : {".ffn_gate.weight", ".ffn_up.weight"}) {
+                const auto name = "blk." + std::to_string(i) + role;
+                auto * w = model->get_tensor(name.c_str());
+                if (!w || w->type != GGML_TYPE_IQ3_S || w->ne[0] != 6656 || w->ne[1] != 19968 ||
+                    w->ne[2] != 1 || w->ne[3] != 1 || !ggml_is_contiguous(w) ||
+                    !w->buffer || !ggml_backend_buffer_is_host(w->buffer)) { continue; }
+                if (!aozora_pack_weight(w->data)) { break; }
+                ++count;
+            }
+        }
+        ocr_profile::pack_ready = count == 56;
+    }
+#endif
+    const double pack_ms = ocr_profile::pack_ready ? milliseconds(pack_start) : 0;
     routes.update_meta(context);
     std::thread loop([&] { context.start_loop(); });
     int status = 0;
@@ -168,6 +190,11 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
                 if (!std::getline(std::cin, second)) { throw std::invalid_argument("Missing second page"); }
                 validate_request(second);
                 ocr_profile::metal.reset(false, profile_pair);
+                if (trial) {
+                    ocr_profile::image.reset();
+                    ocr_profile::pack_mma = 0;
+                    ocr_profile::pack_single = 0;
+                }
                 // Independent requests use separate server slots. Publish in book order.
                 auto other = std::async(std::launch::async, [&routes, page = std::move(second)]() mutable {
                     return infer(routes, std::move(page), false, true);
@@ -175,6 +202,14 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
                 publish(infer(routes, std::move(body), false, true));
                 auto last = other.get();
                 last["pairedDecodes"] = ocr_profile::metal.paired_decodes.load();
+                if (trial) {
+                    last["packMS"] = pack_ms;
+                    last["pairImageMS"] = ocr_profile::image.ns.load() / 1e6;
+                    if (ocr_profile::audit_pack()) {
+                        last["packMMA"] = ocr_profile::pack_mma.load();
+                        last["packSingle"] = ocr_profile::pack_single.load();
+                    }
+                }
                 if (ocr_profile::use_fixed()) { last["fixedCalls"] = ocr_profile::metal.fixed_calls.load(); }
                 if (profile_pair) {
                     last["pairProfile"] = {{"both", metal_report()}, {"tail", metal_report(true)},

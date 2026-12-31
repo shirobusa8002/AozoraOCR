@@ -49,7 +49,7 @@ static NSString * single_source(NSString * source, Order order) {
     return result;
 }
 
-static NSString * mma_source(NSString * source, Order order) {
+static NSString * mma_source(NSString * source, Order order, bool keepStock = false) {
     if (order == Order::stock) { return source; }
     NSMutableString * result = [source mutableCopy];
     auto span = section(source, @"template<short NT, short RT, typename block_q, short nl, ", @"#define MUL_MV_MMA_GEN(");
@@ -80,6 +80,10 @@ static NSString * mma_source(NSString * source, Order order) {
     }
     [kernel appendString:@"template [[host_name(\"kernel_mul_mv_mma_iq3_s_f32_nt4_rt1\")]] kernel mul_mv_mma_t "
                          "packed_mma<4, 1, block_iq3_s, QK_NL, dequantize_iq3_s>;\n"];
+    if (keepStock) {
+        edit(kernel, @"kernel_mul_mv_mma_iq3_s_f32_nt4_rt1", @"aozora_pack_mma");
+        return [result stringByAppendingString:kernel];
+    }
     edit(result, @"MUL_MV_MMA_GEN(\"iq3_s\",   block_iq3_s,   QK_NL, dequantize_iq3_s)", kernel);
     return result;
 }

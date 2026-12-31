@@ -41,6 +41,17 @@ struct GPUWindows {
 };
 inline GPUWindows gpu_windows;
 
+inline bool audit_pack() {
+    static const bool audit = std::getenv("AOZORA_PACK_AUDIT") != nullptr;
+    return audit;
+}
+inline bool packing() {
+    static const bool enabled = std::getenv("AOZORA_PACK") != nullptr;
+    return enabled;
+}
+inline std::atomic<int> pack_mma{0}, pack_single{0};
+inline bool pack_ready = false;
+
 inline bool use_fixed() {
     static const bool enabled = [] {
         const char * value = std::getenv("AOZORA_PAGE_PAIR");
@@ -98,7 +109,7 @@ struct MetalProfile {
         Decode(MetalProfile & p, bool generating, int batch, int generated,
                bool both = false, bool remaining = false) : profile(p) {
             profile.pair_tokens = both && batch == 2;
-            profile.single_token = generating && batch == 1;
+            profile.single_token = (generating || (packing() && remaining)) && batch == 1;
             bool sample = profile.requested && profile.single_token && generated == after_tokens;
             bool tail = false;
             if (profile.pair_requested) {
@@ -120,6 +131,9 @@ struct MetalProfile {
         Decode(const Decode &) = delete;
     };
 
+    bool packed_decode(bool pair) const {
+        return pack_ready && (pair ? pair_tokens.load() : single_token.load());
+    }
     bool fixed_pair() const { return use_fixed() && pair_tokens.load(); }
     std::atomic<int64_t> fixed_calls{0};
     bool sampling() const { return active.load(); }
