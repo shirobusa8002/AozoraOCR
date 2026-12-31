@@ -181,6 +181,31 @@ python3 Scripts/summarize_engine.py .build/ocr-engine/rounds.jsonl --rounds 3 --
 - `roundMS` は周ごとの往復合計、`includingLoadMS` はそこに各経路の起動を1回加えた時間です。画像準備や保存は含みません。
 - `roundStats`、`includingLoadStats`、`pageStats` はそれぞれ周合計、起動込み、ページ別の最小値・中央値・95パーセンタイル・最大値です。95パーセンタイルは昇順の件数×0.95を切り上げた順位を使うため、3周では最大値と同じです。
 
+### CPUとMetalの分担を比較する
+
+Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成2ページの準備を済ませます。ほかのGPU試験やビルドは終了してから実行します。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 3 --compare-cpu \
+  > .build/ocr-engine/cpu.jsonl
+python3 -B Scripts/summarize_engine.py .build/ocr-engine/cpu.jsonl --rounds 3 --pages 2
+```
+
+[比較CLI](../Scripts/EngineComparison/Trial.swift)は配布版と同じ1スロットで原稿を逐次処理し、各条件でプロセスを起動し直します。原稿の送信本文を固定して実行順を周ごとに入れ替えます。各条件の完了ごとに1行を保存します。最終JSONのバイト列と終了理由は全条件を初周の現行版と照合します。
+
+| 条件 | 起動設定 | 言語モデルの反復層 | 出力層 | 画像プロジェクター |
+|---|---|---|---|---|
+| stock | 現行の `--n-gpu-layers 99` | 52層ともGPU | GPU | GPU |
+| firstLayer | `--n-gpu-layers 52` | 先頭1層がCPU、残る51層がGPU | GPU | GPU |
+| projector | 現行に `--no-mmproj-offload` を追加 | 52層ともGPU | GPU | CPU |
+
+通常の `--compare-cpu` は上の2条件です。`--compare-cpu-all` に置き換えると3条件を順にローテーションします。CPUでの画像処理は既定の応答期限（300秒）を超えることがあります。終了コード2の記録は未完了として扱ってください。終了コード1は出力差、3は出力一致かつ正解照合に不合格です。ログを別の起動の結果と結合しないでください。
+
+- [ワーカー](../Engine/main.cpp)は `AOZORA_CPU_TRIAL=1` のときだけ、ロード後の各層のデバイスと画像側が初期化した主バックエンド、CPUスレッド設定を報告します。指定した配置と違えばCLIは停止します。配置は演算ごとの実行率を示すものではありません。
+- `cpuMS` は各要求の前後の `getrusage(RUSAGE_SELF)` から求めたワーカー全スレッドのユーザー時間とシステム時間の合計です。ロード、CLI側の画像準備、アプリ全体のCPU使用量は含みません。`meanCores` は累積CPU時間をページの経過時間合計で割った値で、1が平均1コア相当です。GPUとの重なりや消費電力は分かりません。
+- `generationMSPerToken` は生成時間合計を生成数合計で割った参考値です。`matchedPages` には出力、プロンプト数、キャッシュ数、生成数が全周で条件間一致したページだけを含めます。全ページで一致した候補だけに `paired` の合計短縮率を出します。
+
 ### 生成中のMetal演算を調べる
 
 Apple Siliconで以下を実行します。専用プロセスのみに `--profile-metal` の診断を適用し、同梱縦書き原稿1ページの出力を現行HTTPと照合します。
