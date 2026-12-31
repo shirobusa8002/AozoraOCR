@@ -7,6 +7,8 @@
 extern "C" {
 #endif
 
+bool aozora_collect_windows(void);
+void aozora_gpu_window(double start, double end);
 bool aozora_fixed_enabled(void);
 void aozora_fixed_dispatch(void);
 bool aozora_sampling_decode(void);

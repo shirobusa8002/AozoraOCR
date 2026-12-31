@@ -14,6 +14,33 @@
 
 namespace ocr_profile {
 
+// Only used by the single-slot preparation trial. Sample completed buffers
+// at existing synchronization points without forcing additional GPU waits.
+struct GPUWindows {
+    std::atomic<bool> active{false};
+    std::mutex lock;
+    std::vector<std::array<double, 2>> intervals;
+
+    void begin() {
+        std::lock_guard<std::mutex> guard(lock);
+        intervals.clear();
+        active = true;
+    }
+    void record(double start, double end) {
+        std::lock_guard<std::mutex> guard(lock);
+        if (active && start > 0 && end > start && std::isfinite(end)) {
+            intervals.push_back({start, end});
+            if (intervals.size() == 256) { active = false; }
+        }
+    }
+    auto finish() {
+        std::lock_guard<std::mutex> guard(lock);
+        active = false;
+        return intervals;
+    }
+};
+inline GPUWindows gpu_windows;
+
 inline bool use_fixed() {
     static const bool enabled = [] {
         const char * value = std::getenv("AOZORA_PAGE_PAIR");

@@ -108,6 +108,10 @@ if(GGML_METAL)
     get_target_property(dir ggml-metal SOURCE_DIR)
     get_target_property(files ggml-metal SOURCES)
     file(READ "${dir}/ggml-metal-context.m" code)
+    insert_before(code "void ggml_metal_synchronize(ggml_metal_t ctx) {"
+        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-bridge.h\"")
+    insert_before(code "            [cmd_buf release];\n        }\n\n        [ctx->cmd_bufs_ext removeAllObjects];"
+        "            if (aozora_collect_windows()) { aozora_gpu_window(cmd_buf.GPUStartTime, cmd_buf.GPUEndTime); }")
     insert_before(code "enum ggml_status ggml_metal_graph_compute("
         "#include \"${CMAKE_CURRENT_SOURCE_DIR}/metal-sample.inc\"")
     insert_before(code "                i1 = MIN(i1, gf->n_nodes);"

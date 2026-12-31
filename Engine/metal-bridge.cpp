@@ -4,6 +4,9 @@
 
 static thread_local std::vector<std::string> dispatches;
 
+extern "C" bool aozora_collect_windows() { return ocr_profile::gpu_windows.active.load(); }
+extern "C" void aozora_gpu_window(double start, double end) { ocr_profile::gpu_windows.record(start, end); }
+
 extern "C" bool aozora_fixed_enabled() { return ocr_profile::use_fixed(); }
 extern "C" void aozora_fixed_dispatch() { ++ocr_profile::metal.fixed_calls; }
 

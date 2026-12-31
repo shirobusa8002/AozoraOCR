@@ -144,6 +144,7 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
     try {
         json ready = {{"revision", llama_commit()}, {"load_ms", milliseconds(start)},
                             {"peak_rss_bytes", peak_rss_bytes()}};
+        const bool prepare_trial = std::getenv("AOZORA_PREPARE_TRIAL") != nullptr;
         const bool cpu_trial = std::getenv("AOZORA_CPU_TRIAL") != nullptr;
         if (cpu_trial) { ready["placement"] = placement(context.get_llama_context()); }
         if (grouped) { ready["groupProtocol"] = 1; }
@@ -183,8 +184,16 @@ static int serve(common_params & params, bool grouped, bool profile_pair) {
                 publish(std::move(last));
                 continue;
             }
+            if (prepare_trial) { ocr_profile::gpu_windows.begin(); }
             const double before = cpu_trial ? cpu_ms() : 0;
             auto reply = infer(routes, std::move(body), profile_metal);
+            if (prepare_trial) {
+                json windows = json::array();
+                for (const auto & w : ocr_profile::gpu_windows.finish()) {
+                    windows.push_back(json::array({w[0], w[1]}));
+                }
+                reply["gpuWindows"] = std::move(windows);
+            }
             if (cpu_trial) { reply["cpuMS"] = cpu_ms() - before; }
             publish(std::move(reply));
         }
