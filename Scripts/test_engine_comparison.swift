@@ -74,8 +74,9 @@ import Foundation
         precondition(standard == base && first == ["--model", "model", "--n-gpu-layers", "52"])
         precondition(projector == base + ["--no-mmproj-offload"])
         for index in 0..<3 {
-            precondition(Set((1...3).map { CPUVariant.order($0)[index] }) == Set(CPUVariant.allCases))
+            precondition(Set((1...3).map { CPUVariant.order($0, includeProjector: true)[index] }) == Set(CPUVariant.allCases))
         }
+        precondition(CPUVariant.order(2, includeProjector: false) == [.firstLayer, .stock])
         for mode in CPUVariant.allCases {
             let placement = CPUPlacement(layers: 52, cpuLayers: mode == .firstLayer ? [0] : [],
                                          gpuOutput: true, gpuProjector: mode != .projector, threads: 4, batchThreads: 4)

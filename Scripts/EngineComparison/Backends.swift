@@ -101,7 +101,10 @@ struct Backends {
         // Exactly one response per request. Bound both pipe I/O and process teardown.
         func withDeadline<T>(_ action: () throws -> T) rethrows -> T {
             let timeout = DispatchWorkItem {
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                if process.isRunning {
+                    if cpu != nil { FileHandle.standardError.write(Data("CPU trial worker deadline exceeded\n".utf8)) }
+                    kill(process.processIdentifier, SIGKILL)
+                }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + settings.timeout, execute: timeout)
             defer { timeout.cancel() }

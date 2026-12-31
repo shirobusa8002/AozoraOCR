@@ -36,7 +36,8 @@ struct Compare {
                 exit(2)
             }
         }
-        let cpu = arguments.count == 6 && arguments[5] == "--compare-cpu"
+        let includeProjector = arguments.count == 6 && arguments[5] == "--compare-cpu-all"
+        let cpu = includeProjector || (arguments.count == 6 && arguments[5] == "--compare-cpu")
         let fixed = arguments.count == 6 && arguments[5] == "--compare-fixed-s"
         let pair = fixed || (arguments.count == 6 && arguments[5] == "--compare-pair")
         let book = arguments.count == 6 && arguments[5] == "--compare-book"
@@ -46,7 +47,7 @@ struct Compare {
               let experiment = Experiment(rawValue: arguments.count == 6 && !pair && !book && !cpu ? arguments[5] : ""),
               arguments.count == 5 || pair || book || cpu || experiment != .standard,
               let rounds = (audit || profilePair) ? 1 : Int(arguments[4]), (1...100).contains(rounds) else {
-            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-cpu | --compare-pair | --compare-fixed-s | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
+            FileHandle.standardError.write(Data("Usage: compare-engine worker runtime corpus rounds [--profile-metal | --iq3-rows2 | --compare-iq3 | --compare-iq3-xxs | --compare-cpu | --compare-cpu-all | --compare-pair | --compare-fixed-s | --compare-book]\n       compare-engine worker runtime corpus [--audit-synthetic | --profile-pair]\n       compare-engine [--inspect-corpus | --inspect-inputs] corpus\n".utf8))
             exit(2)
         }
         #if !arch(arm64)
@@ -75,7 +76,7 @@ struct Compare {
             if (pair || profilePair) && pages[0].sortedDigest == pages[1].sortedDigest { throw OCRClientError.invalidResponse }
             let engines = Backends(runtime: runtime, worker: worker, manifest: manifest,
                                    configuration: .load(), settings: settings)
-            if cpu { exit(try CPUTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder)) }
+            if cpu { exit(try CPUTrial.run(engines, inputs: pages, rounds: rounds, encoder: encoder, includeProjector: includeProjector)) }
             if profilePair {
                 struct Report: Encodable {
                     let bodySHA256: [String]

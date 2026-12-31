@@ -166,8 +166,8 @@ struct FixedTrial: Encodable {
 enum CPUVariant: String, CaseIterable, Codable {
     case stock, firstLayer, projector
 
-    static func order(_ round: Int) -> [Self] {
-        let modes = allCases
+    static func order(_ round: Int, includeProjector: Bool) -> [Self] {
+        let modes = includeProjector ? allCases : [.stock, .firstLayer]
         let start = (round - 1) % modes.count
         return Array(modes[start...] + modes[..<start])
     }
@@ -197,44 +197,37 @@ struct CPUPlacement: Codable {
 }
 
 struct CPUTrial: Encodable {
-    struct Result: Encodable {
-        let variant: CPUVariant
-        let placement: CPUPlacement
-        let loadMS: Double
-        let cpuMS: [Double]
-        let pages: [Measurement]
-        let sameOutput: [Bool]
-    }
     let round: Int
     let bodySHA256: [String]
-    let baselineStable: [Bool]
-    let runs: [Result]
+    let variant: CPUVariant
+    let placement: CPUPlacement
+    let loadMS: Double
+    let cpuMS: [Double]
+    let pages: [Measurement]
+    let sameOutput: [Bool]
 
-    static func run(_ engines: Backends, inputs: [FrozenPage], rounds: Int, encoder: JSONEncoder) throws -> Int32 {
+    static func run(_ engines: Backends, inputs: [FrozenPage], rounds: Int, encoder: JSONEncoder,
+                    includeProjector: Bool) throws -> Int32 {
         var reference: [Reply]?
         var equivalent = true, accurate = true
         for round in 1...rounds {
-            let order = CPUVariant.order(round)
-            var trials = [CPUVariant: ComparisonRun]()
-            for variant in order {
-                trials[variant] = try engines.direct(inputs, cpu: variant)
-            }
-            guard let stock = trials[.stock]?.replies else { throw OCRClientError.invalidResponse }
-            let baseline = reference ?? stock
-            reference = baseline
-            let stable = zip(baseline, stock).map { $0.matches($1) }
-            let runs = try order.map { variant -> Result in
-                guard let trial = trials[variant], let placement = trial.placement,
-                      trial.replies.count == inputs.count else { throw OCRClientError.invalidResponse }
-                return Result(variant: variant, placement: placement, loadMS: trial.loadMS,
-                    cpuMS: trial.replies.compactMap(\.cpuMS),
+            for variant in CPUVariant.order(round, includeProjector: includeProjector) {
+                FileHandle.standardError.write(Data("CPU trial round \(round) \(variant.rawValue)\n".utf8))
+                let trial = try engines.direct(inputs, cpu: variant)
+                guard let placement = trial.placement, trial.replies.count == inputs.count else {
+                    throw OCRClientError.invalidResponse
+                }
+                // The first run is always stock. Keep that reference even on reversed rounds.
+                let baseline = reference ?? trial.replies
+                reference = baseline
+                let report = Self(round: round, bodySHA256: inputs.map(\.digest), variant: variant,
+                    placement: placement, loadMS: trial.loadMS, cpuMS: trial.replies.compactMap(\.cpuMS),
                     pages: zip(trial.replies, inputs).map { Measurement($0, fixture: $1.fixture) },
-                    sameOutput: zip(stock, trial.replies).map { $0.matches($1) })
+                    sameOutput: zip(baseline, trial.replies).map { $0.matches($1) })
+                equivalent = equivalent && !report.sameOutput.contains(false)
+                accurate = accurate && report.pages.allSatisfy(\.accepted)
+                try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data([10]))
             }
-            equivalent = equivalent && !stable.contains(false) && runs.allSatisfy { !$0.sameOutput.contains(false) }
-            accurate = accurate && runs.allSatisfy { $0.pages.allSatisfy(\.accepted) }
-            let report = Self(round: round, bodySHA256: inputs.map(\.digest), baselineStable: stable, runs: runs)
-            try FileHandle.standardOutput.write(contentsOf: encoder.encode(report) + Data([10]))
         }
         return !equivalent ? 1 : accurate ? 0 : 3
     }
