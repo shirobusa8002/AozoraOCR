@@ -1,6 +1,6 @@
 # 開発・ビルド・検証手順
 
-[README](../README.md) · [開発計画](../plan.md) · [検証記録](validation.md)
+[README](../README.md) · [開発計画](../plan.md) · [高速化の検証結果](inference-optimization.md) · [エンジン設計](inference-engine.md) · [検証記録](validation.md)
 
 コマンドはすべてリポジトリのルートで実行します。現在のアプリ版は`project.yml`を参照してください。
 
