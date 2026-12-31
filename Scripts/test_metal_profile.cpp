@@ -4,6 +4,19 @@
 
 int main() {
     using namespace ocr_profile;
+    GPUWindows windows;
+    windows.record(1, 2);
+    assert(windows.finish().empty());
+    windows.begin();
+    windows.record(0, 1);
+    windows.record(2, 1);
+    windows.record(1, NAN);
+    for (int i = 0; i < 300; ++i) { windows.record(i+1, i+2); }
+    assert(!windows.active);
+    auto captured = windows.finish();
+    assert(captured.size() == 256 && captured.front()[0] == 1 && captured.back()[1] == 257);
+    windows.begin();
+    assert(windows.finish().empty());
     using Decode = MetalProfile::Decode;
     const MetalProfile::Key key{"MUL_MAT", "iq3_s", {6656, 17920, 1, 1}, {6656, 1, 1, 1}, 1, {"kernel"}, 256};
     const char * mode = std::getenv("AOZORA_PAGE_PAIR");

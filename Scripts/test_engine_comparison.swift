@@ -66,6 +66,32 @@ import Foundation
         precondition(topHalf.lostInterior > full.darkInterior / 2 && topHalf.lostInterior < full.darkInterior)
     }
 
+    static func checkPreparation(_ page: OCRPage, settings: OCRSettings) throws {
+        let duration = try PreparationTrial.overlap(2, 8, [[6, 10], [1, 4], [3, 5], [3, 4]])
+        precondition(duration == 5000)
+        for invalid in [[[0.0, 2]], [[1.0]], [[3.0, 2]]] {
+            do {
+                _ = try PreparationTrial.overlap(1, 4, invalid)
+                preconditionFailure("Invalid GPU timestamps")
+            } catch OCRClientError.invalidResponse {}
+        }
+        let control = try OCRClient.preparePayload(page: page, settings: settings)
+        let trial = PreparationTrial(pages: [page, page], settings: settings, prefetch: true)
+        let first = try trial.body(0)
+        let canonical = try FrozenPage.sortedJSONDigest(control)
+        let observed = try FrozenPage.sortedJSONDigest(first)
+        precondition(canonical == observed)
+        trial.sent(0)
+        let second = try trial.body(1)
+        precondition(first == second && trial.samples.count == 2)
+        precondition(trial.samples.allSatisfy { $0.stageMS.count == 6 && $0.bytes == first.count })
+        let missing = OCRPage(sourceURL: page.sourceURL.appendingPathExtension("missing"), order: 1)
+        do {
+            _ = try PendingInput(page: missing, settings: settings).take()
+            preconditionFailure("Missing input must propagate to the reader")
+        } catch ImageProcessingError.invalidImage {}
+    }
+
     static func checkCPUTrial() throws {
         let base = ["--model", "model", "--n-gpu-layers", "99"]
         let standard = try CPUVariant.stock.arguments(base)
@@ -452,6 +478,7 @@ import Foundation
         var settings = OCRSettings()
         settings.timeout = 2
         let page = try FrozenPage(fixture: fixture, directory: directory, settings: settings)
+        try checkPreparation(OCRPage(sourceURL: directory.appendingPathComponent(fixture.image), order: 0), settings: settings)
         try checkTrials(page)
         let profiled = ["/profile", "/missing", "/invalid", "/empty"]
         let candidate = ["/rows2", "/legacy", "/inactive"]
