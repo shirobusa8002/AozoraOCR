@@ -206,6 +206,28 @@ python3 -B Scripts/summarize_engine.py .build/ocr-engine/cpu.jsonl --rounds 3 --
 - `cpuMS` は各要求の前後の `getrusage(RUSAGE_SELF)` から求めたワーカー全スレッドのユーザー時間とシステム時間の合計です。ロード、CLI側の画像準備、アプリ全体のCPU使用量は含みません。`meanCores` は累積CPU時間をページの経過時間合計で割った値で、1が平均1コア相当です。GPUとの重なりや消費電力は分かりません。
 - `generationMSPerToken` は生成時間合計を生成数合計で割った参考値です。`matchedPages` には出力、プロンプト数、キャッシュ数、生成数が全周で条件間一致したページだけを含めます。全ページで一致した候補だけに `paired` の合計短縮率を出します。
 
+### GPU推論中に次ページの画像をCPUで準備する
+
+Apple Siliconで[専用推論エンジンの比較](#専用推論エンジンの比較)のビルドと合成原稿の準備を済ませます。2ページ以上が必要です。測定中はほかのビルドやGPU試験を避けてください。
+
+```sh
+.build/ocr-engine/compare-engine .build/ocr-engine/arm64/aozora-engine \
+  .build/inference/runtime .build/ocr-engine/corpus 4 --compare-prefetch \
+  > .build/ocr-engine/prefetch.jsonl
+python3 -B Scripts/summarize_engine.py .build/ocr-engine/prefetch.jsonl --rounds 4 --pages 2
+```
+
+[比較処理](../Scripts/EngineComparison/PreparationTrial.swift)は両方式とも1スロット、現行のGPU配置で動きます。画像プロジェクターの処理はGPUのままです。開始前に全ページの画像を準備する通常の比較とは異なり、測定範囲に[送信本文の作成](../AozoraOCR/Services/OCR/OCRClient.swift)も含めます。
+
+- 逐次版は前ページの結果を受け取った後に次ページを準備します。先読み版は送信完了から1秒後にバックグラウンドで次の1ページを準備します。この遅延はGPU処理と重なる時間を観測するための試験設定です。次の推論要求は前の応答を受けてから送るため、順序は変わりません。
+- 両方式でJSONメタデータのキーをソートして毎回本文を再生成し、実際に送信したバイト列のSHA-256を初回と照合します。ソートはこの試験だけに適用します。配布版のキー順や他の試験の時間と直接比較しないでください。
+- `stageMS` はメタデータ作成、画像読み込みと縮小、切り抜きと回転、JPEG化、Base64化、本文結合の順です。ImageIOの縮小読み込みはまとめて計測します。遅延デコードが後段の時間に含まれる場合があります。
+- `prepareMS` は準備自体の時間、`waitMS` は送信側が本文の準備完了を待った時間です。`overlapMS` は前の要求の送信後から応答受信までと重なる準備時間です。`gpuOverlapMS` は準備区間とMetalコマンドバッファのGPU実行区間の共通部分です。重なるGPU区間は二重に数えません。
+- `AOZORA_PREPARE_TRIAL=1` のワーカーは、既存の同期時に完了済みの追加コマンドバッファから各要求で最大256件の時刻を取得します。新しい同期待ちは入れません。観測範囲外のGPU実行もあるので重複時間は下限です。画像準備とGPU実行の時刻はホストの起動後の秒数で比較します。
+- `deliveredMS` はロード後から各応答までの累積時間で、ハッシュ計算や通信も含みます。合計には最終値を使います。各方式のワーカー最大RSSはプロセス別、`cliPeakRSSBytes` は全方式共通のCLI起動以来の最大値です。`maxNextBodyBytes` は次ページの送信本文のサイズで、作成中の一時メモリは含みません。
+
+方式ごとに新規ワーカーを起動し、先行する方式を周ごとに交代します。終了コードは0が出力一致かつ正解照合合格、1が出力差、2が不完全な計測、3が出力一致かつ正解照合不合格です。出力とトークン数が揃う場合だけ集計に `paired` が付きます。待ち時間の短縮と全体時間の変化を別々に確認します。
+
 ### 生成中のMetal演算を調べる
 
 Apple Siliconで以下を実行します。専用プロセスのみに `--profile-metal` の診断を適用し、同梱縦書き原稿1ページの出力を現行HTTPと照合します。
