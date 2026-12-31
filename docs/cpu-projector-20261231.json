@@ -1,0 +1,144 @@
+{
+  "complete": false,
+  "exitCode": 2,
+  "timeoutSeconds": 300,
+  "corpus": "AozoraOCR/Resources/RuntimeFixtures",
+  "mode": "--compare-cpu-all",
+  "stderr": [
+    "CPU trial round 1 stock",
+    "CPU trial round 1 firstLayer",
+    "CPU trial round 1 projector",
+    "CPU trial worker deadline exceeded",
+    "Comparison failed (OCRClientError). Check worker, runtime, models and corpus."
+  ],
+  "completedRuns": [
+    {
+      "bodySHA256": [
+        "3e3a29a7a215baf2f77d3f0b9298c54d85d3bb1973a81e3afe240ce116ec9514"
+      ],
+      "cpuMS": [
+        868.406
+      ],
+      "loadMS": 3045.583291,
+      "pages": [
+        {
+          "accepted": true,
+          "continuityMatches": true,
+          "elapsedMS": 47877.692208,
+          "finishReason": "stop",
+          "grammarCalls": 678,
+          "grammarMS": 66.000927,
+          "handlerMS": 47865.671792,
+          "illustrationDifferences": [],
+          "illustrationsMatch": true,
+          "imageEncodeCalls": 1,
+          "imageEncodeMS": 5887.224792,
+          "metric": {
+            "blockTypesMatch": true,
+            "characterErrors": 2,
+            "fixture": "vertical-book-page",
+            "pageNumberMatches": false,
+            "referenceCharacters": 58,
+            "rubyExpected": 1,
+            "rubyMatched": 1,
+            "seconds": 47.877692208
+          },
+          "pageChecks": {
+            "fromPreviousMatches": true,
+            "hasUncertainTexts": false,
+            "pageNumber": "missing",
+            "pageTypeMatches": true,
+            "runningHeadersMatch": true,
+            "toNextMatches": true
+          },
+          "peakRSSBytes": 15937142784,
+          "timings": {
+            "cache_n": 0,
+            "predicted_ms": 33274.48,
+            "predicted_n": 335,
+            "prompt_ms": 14551.65,
+            "prompt_n": 1506
+          }
+        }
+      ],
+      "placement": {
+        "batchThreads": 4,
+        "cpuLayers": [],
+        "gpuOutput": true,
+        "gpuProjector": true,
+        "layers": 52,
+        "threads": 4
+      },
+      "round": 1,
+      "sameOutput": [
+        true
+      ],
+      "variant": "stock"
+    },
+    {
+      "bodySHA256": [
+        "3e3a29a7a215baf2f77d3f0b9298c54d85d3bb1973a81e3afe240ce116ec9514"
+      ],
+      "cpuMS": [
+        13300.399
+      ],
+      "loadMS": 3100.118667,
+      "pages": [
+        {
+          "accepted": true,
+          "continuityMatches": true,
+          "elapsedMS": 49271.098292,
+          "finishReason": "stop",
+          "grammarCalls": 672,
+          "grammarMS": 65.385763,
+          "handlerMS": 49260.771917,
+          "illustrationDifferences": [],
+          "illustrationsMatch": true,
+          "imageEncodeCalls": 1,
+          "imageEncodeMS": 5829.12575,
+          "metric": {
+            "blockTypesMatch": true,
+            "characterErrors": 2,
+            "fixture": "vertical-book-page",
+            "pageNumberMatches": false,
+            "referenceCharacters": 58,
+            "rubyExpected": 1,
+            "rubyMatched": 1,
+            "seconds": 49.271098292000005
+          },
+          "pageChecks": {
+            "fromPreviousMatches": true,
+            "hasUncertainTexts": false,
+            "pageNumber": "missing",
+            "pageTypeMatches": true,
+            "runningHeadersMatch": true,
+            "toNextMatches": true
+          },
+          "peakRSSBytes": 16115449856,
+          "timings": {
+            "cache_n": 0,
+            "predicted_ms": 34965.235,
+            "predicted_n": 332,
+            "prompt_ms": 14263.891,
+            "prompt_n": 1506
+          }
+        }
+      ],
+      "placement": {
+        "batchThreads": 4,
+        "cpuLayers": [
+          0
+        ],
+        "gpuOutput": true,
+        "gpuProjector": true,
+        "layers": 52,
+        "threads": 4
+      },
+      "round": 1,
+      "sameOutput": [
+        true
+      ],
+      "variant": "firstLayer"
+    }
+  ]
+}
