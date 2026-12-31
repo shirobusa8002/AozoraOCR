@@ -20,6 +20,7 @@
 #include "ggml-common.h"
 #include "iq3-tensors.h"
 #include "iq3-repack.h"
+#include "iq3-repack-metal.h"
 #include <chrono>
 #include "ggml-metal/ggml-metal-impl.h"
 
@@ -75,10 +76,11 @@ static id<MTLComputePipelineState> pipeline(id<MTLDevice> dev, NSString * source
 // b13743 ggml-metal-device.cpp: both shapes have > 6144 rows and >= 8 K steps.
 // Keep rt1, eight SIMD groups and no fused residual ADD for all tile counts.
 static constexpr int16_t mmaNSG = 8;
-static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path, bool fixed = false) {
+static id<MTLLibrary> mma_library(id<MTLDevice> dev, NSString * path, bool fixed = false, iq3::Order order = iq3::Order::stock) {
     NSError * error = nil;
     NSString * source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:&error];
     if (!source) { throw std::runtime_error(error.localizedDescription.UTF8String); }
+    source = iq3::mma_source(source, order);
     if (fixed) {
         source = aozora_fixed_mma_source(source);
         if (!source) { throw std::runtime_error("Unexpected b13743 MMA shader layout"); }
@@ -129,7 +131,7 @@ struct Problem {
     int k, m;
     id<MTLBuffer> matrix, input, output;
 
-    Problem(id<MTLDevice> dev, int k, int m, int vectors = 1) : k(k), m(m) {
+    Problem(id<MTLDevice> dev, int k, int m, int vectors = 1, bool synthetic = true) : k(k), m(m) {
         if (k % QK_K || k < 1024 || m % 16) { throw std::runtime_error("Unsupported shape"); }
         const size_t blocks = size_t(k / QK_K) * m;
         matrix = [dev newBufferWithLength:blocks * sizeof(Block) options:MTLResourceStorageModeShared];
@@ -137,6 +139,7 @@ struct Problem {
         output = [dev newBufferWithLength:vectors * m * sizeof(float) options:MTLResourceStorageModeShared];
         if (!matrix || !input || !output) { throw std::runtime_error("Buffer allocation failed"); }
 
+        if (!synthetic) { return; }
         std::mt19937 rng(13743);
         // All table indices and sign bits are legal. Choose finite binary16 scales.
         auto * data = static_cast<Block *>(matrix.contents);
@@ -510,6 +513,81 @@ static void verify_layouts(FILE * file, const std::vector<iq3::Tensor> & tensors
     }
 }
 
+static bool compare_layouts(id<MTLDevice> dev, id<MTLCommandQueue> queue, NSString * source,
+                            NSString * path, FILE * file, const std::vector<iq3::Tensor> & tensors) {
+    using namespace iq3;
+    Pipelines states[2];
+    for (int i = 0; i < 3; ++i) {
+        @autoreleasepool {
+            states[0][i] = pipeline<block_iq3_s>(dev, single_source(source, Order(i)), 4);
+            states[1][i] = mma_pipeline<block_iq3_s>(dev, mma_library(dev, path, false, Order(i)), 4);
+        }
+    }
+    std::puts("name,columns,rows,vectors,round,order,stock_us,fields_us,rows4_us,fields_diff,rows4_diff");
+    bool exact = true;
+    for (int k : {6656, 19968}) {
+        const int m = k == 6656 ? 19968 : 6656;
+        for (int vectors : {1, 2}) {
+            @autoreleasepool {
+                Problem<block_iq3_s> p(dev, k, m, vectors, false);
+                id<MTLBuffer> weights[3] = {p.matrix};
+                for (int i : {1, 2}) {
+                    weights[i] = [dev newBufferWithLength:p.matrix.length options:MTLResourceStorageModeShared];
+                    if (!weights[i]) { throw std::runtime_error("Cannot allocate packed weights"); }
+                }
+                std::mt19937 rng(13743);
+                auto * input = static_cast<float *>(p.input.contents);
+                auto * out = static_cast<float *>(p.output.contents);
+                std::array<std::vector<float>, 3> reference;
+                int sequence = 0;
+                for (const auto & t : tensors) {
+                    if (k != t.columns) { continue; }
+                    read_tensor(file, t, weights[0].contents);
+                    for (int i : {1, 2}) {
+                        transform<false>(Order(i), weights[0].contents, weights[i].contents, k, m);
+                    }
+                    for (int j = 0; j < k*vectors; ++j) {
+                        input[j] = (int(rng()%65536)-32768)/32768.f;
+                    }
+                    auto launch = [&](int i) {
+                        p.matrix = weights[i];
+                        return p.measure(queue, states[vectors-1][i], 4, vectors == 1 ? Dispatch::single : Dispatch::mma);
+                    };
+                    int diff[3]{};
+                    for (int i : {0, 1, 2}) {
+                        @autoreleasepool {
+                            launch(i);
+                            reference[i].assign(out, out + m*vectors);
+                            for (int j = 0; j < m*vectors; ++j) {
+                                if (!std::isfinite(out[j])) { throw std::runtime_error("Invalid packed result"); }
+                                diff[i] += std::memcmp(out+j, &reference[0][j], sizeof(float)) != 0;
+                            }
+                            exact &= diff[i] == 0;
+                        }
+                    }
+                    for (int pass = 0; pass < 6; ++pass) {
+                        @autoreleasepool {
+                            const auto & order = orders[(sequence+pass)%6];
+                            double us[3];
+                            for (int i : order) {
+                                us[i] = launch(i);
+                                if (std::memcmp(out, reference[i].data(), p.output.length)) {
+                                    throw std::runtime_error("Unstable packed result");
+                                }
+                            }
+                            std::printf("%s,%d,%d,%d,%d,%d%d%d,%.3f,%.3f,%.3f,%d,%d\n",
+                                t.name.c_str(), k, m, vectors, pass+1, order[0], order[1], order[2],
+                                us[0], us[1], us[2], diff[1], diff[2]);
+                        }
+                    }
+                    ++sequence;
+                }
+            }
+        }
+    }
+    return exact;
+}
+
 int main(int argc, char ** argv) {
     @autoreleasepool {
         try {
@@ -524,22 +602,27 @@ int main(int argc, char ** argv) {
                 }
                 return 0;
             }
+            const bool gpu = argc == 4 && !std::strcmp(argv[2], "--iq3-s-metal");
             const bool xxs = argc == 3 && std::strcmp(argv[2], "--iq3-xxs") == 0;
             const bool paired = argc == 3 && std::strcmp(argv[2], "--pair") == 0;
             const bool mma = argc == 3 && std::strcmp(argv[2], "--pair-mma") == 0;
             const bool tiles = argc == 3 && std::strcmp(argv[2], "--mma-tiles") == 0;
             const bool tilesS = argc == 3 && std::strcmp(argv[2], "--mma-tiles-s") == 0;
             const bool fixed = argc == 3 && std::strcmp(argv[2], "--mma-fixed-s") == 0;
-            if (argc != 2 && !xxs && !paired && !mma && !tiles && !tilesS && !fixed) {
-                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s | --iq3-s-index GGUF | --iq3-s-repack GGUF]");
+            if (argc != 2 && !gpu && !xxs && !paired && !mma && !tiles && !tilesS && !fixed) {
+                throw std::runtime_error("Expected generated shader path [--iq3-xxs | --pair | --pair-mma | --mma-tiles | --mma-tiles-s | --mma-fixed-s | --iq3-s-index GGUF | --iq3-s-repack GGUF | --iq3-s-metal GGUF]");
             }
             NSString * source = [NSString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:nil];
             id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
             id<MTLCommandQueue> queue = [dev newCommandQueue];
             if (!dev || !queue) { throw std::runtime_error("No Metal device"); }
             if (!source) { throw std::runtime_error("Cannot read generated mul_mv source"); }
-            if (mma || tiles || tilesS || fixed) {
+            if (gpu || mma || tiles || tilesS || fixed) {
                 NSString * path = [@(argv[1]).stringByDeletingPathExtension stringByAppendingString:@"_mma.metal"];
+                if (gpu) {
+                    std::unique_ptr<FILE, decltype(&fclose)> file(std::fopen(argv[3], "rb"), fclose);
+                    return compare_layouts(dev, queue, source, path, file.get(), iq3::targets(file.get())) ? 0 : 1;
+                }
                 if (mma) { return compare_mma(dev, queue, source, path) ? 0 : 1; }
                 auto library = mma_library(dev, path, fixed);
                 if (fixed) {
