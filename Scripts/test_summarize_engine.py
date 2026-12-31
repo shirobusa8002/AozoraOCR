@@ -17,6 +17,33 @@ class SummaryTests(unittest.TestCase):
                     row["baselineStable"] = True
                 self.rows.append(row)
 
+    def test_cpu_placement_work_and_thread_time(self):
+        def trial(name):
+            placement = dict(layers=52, cpuLayers=[0] if name == "firstLayer" else [], gpuOutput=True,
+                             gpuProjector=name != "projector", threads=4, batchThreads=4)
+            return dict(variant=name, placement=placement, loadMS=500, cpuMS=[150],
+                        pages=[dict(elapsedMS=100 if name == "stock" else 120, accepted=False,
+                                    imageEncodeCalls=1, imageEncodeMS=10, peakRSSBytes=300,
+                                    timings=dict(predicted_n=12, prompt_n=8, cache_n=0, predicted_ms=80))],
+                        sameOutput=[True])
+        runs = [trial(n) for n in ("stock", "firstLayer", "projector")]
+        row = dict(round=1, bodySHA256=["a"*64], baselineStable=[True], runs=runs)
+        result = summarize([row], 1, 1)
+        self.assertTrue(result["equivalent"] and not result["accurate"])
+        self.assertEqual(result["stock"]["meanCores"], [1.5])
+        self.assertEqual(result["paired"]["firstLayer"]["roundMS"]["medianSavedPercent"], -20)
+        for change in [dict(cpuMS=[]), dict(cpuMS=[0]), dict(placement=runs[0]["placement"]),
+                       dict(placement=dict(runs[1]["placement"], threads=1))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize([dict(row, runs=[runs[0], dict(runs[1], **change), runs[2]])], 1, 1)
+        with self.assertRaises(ValueError):
+            summarize([dict(row, runs=runs[::-1])], 1, 1)
+        runs[1]["pages"][0]["timings"]["predicted_n"] += 1
+        self.assertEqual(list(summarize([row], 1, 1)["paired"]), ["projector"])
+        runs[2]["sameOutput"] = [False]
+        result = summarize([row], 1, 1)
+        self.assertFalse(result["equivalent"] or result["paired"])
+
     def test_load_once_and_separate_pages(self):
         result = summarize(self.rows, 3, 2)
         self.assertEqual(result["http"]["includingLoadMS"], [13, 16, 19])
